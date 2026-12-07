@@ -75,9 +75,9 @@ const DEFAULTS = {
   business: {
     name: 'PRIVORA',
     legal_name: 'Privora BV',
-    address: 'Antwerp, Belgium',
-    email: 'hello@privora.be',
-    phone: '+32 3 000 00 00',
+    address: 'Hasselt, Belgium',
+    email: 'info@privora.com',
+    phone: '+32 11 00 00 00',
     vat_number: 'BE0000.000.000',
   },
 };
@@ -210,6 +210,18 @@ function ensureDefaults() {
   if (!get("SELECT 1 FROM settings WHERE key = '_migration_open_24_7'")) {
     run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(DEFAULTS.opening_hours), Date.now(), 'opening_hours');
     run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_open_24_7', '1', Date.now());
+  }
+  // one-time: the club is in Hasselt and the contact address is info@privora.com (only replaces the old defaults)
+  if (!get("SELECT 1 FROM settings WHERE key = '_migration_hasselt'")) {
+    const row = get("SELECT value FROM settings WHERE key = 'business'");
+    if (row) {
+      const b = JSON.parse(row.value);
+      if (!b.address || /antwerp/i.test(b.address)) b.address = DEFAULTS.business.address;
+      if (!b.email || b.email === 'hello@privora.be') b.email = DEFAULTS.business.email;
+      if (!b.phone || b.phone === '+32 3 000 00 00') b.phone = DEFAULTS.business.phone;
+      run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(b), Date.now(), 'business');
+    }
+    run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_hasselt', '1', Date.now());
   }
   cache.clear();
 }
