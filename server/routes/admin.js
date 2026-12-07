@@ -20,19 +20,32 @@ const clean = (s, max = 200) => String(s ?? '').trim().slice(0, max);
 r.use(A.requirePerm('admin.access'));
 
 // ---------------------------------------------------------------- overview
+/**
+ * Revenue model (what the owner sees):
+ *  - A session's revenue is what its participants paid for it, net of the automatic price-drop
+ *    settlements in open sessions. An open session of €40 is €40 of revenue, however many people join:
+ *    the price drops are settled within the session and never shown as refunds.
+ *  - Session revenue is dated on the day the session was booked.
+ *  - Real refunds (cancellations, refunds by Privora) are shown separately, on the day they happen.
+ *  - Wallet top-ups are prepaid balance, not revenue.
+ */
+const SETTLED = "('shared_rebalance')";
+const REAL_REFUNDS = "('cancellation','admin','late_payment')";
 function revenueBetween(from, to) {
-  const pay = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
-    FROM payments WHERE kind='booking' AND status IN ('succeeded','refunded','partially_refunded') AND paid_at >= ? AND paid_at < ?`, from, to);
-  const corp = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
+  const pay = get(`SELECT COALESCE(SUM(p.amount_cents),0) gross, COALESCE(SUM(p.vat_cents),0) vat FROM payments p JOIN reservations r ON r.id=p.reservation_id
+    WHERE p.kind='booking' AND p.status IN ('succeeded','refunded','partially_refunded') AND r.created_at >= ? AND r.created_at < ?`, from, to);
+  const settled = get(`SELECT COALESCE(SUM(f.amount_cents),0) gross, COALESCE(SUM(f.vat_cents),0) vat FROM refunds f JOIN payments p ON p.id=f.payment_id JOIN reservations r ON r.id=p.reservation_id
+    WHERE f.reason IN ${SETTLED} AND f.status IN ('succeeded','pending') AND r.created_at >= ? AND r.created_at < ?`, from, to);
+  const corp = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat
     FROM corporate_invoices WHERE status='paid' AND paid_at >= ? AND paid_at < ?`, from, to);
-  // Wallet top-ups are prepaid balance, not revenue: revenue is recognised when the balance is spent on a booking.
-  const ref = get(`SELECT COALESCE(SUM(f.amount_cents),0) gross, COALESCE(SUM(f.vat_cents),0) vat, COALESCE(SUM(f.net_cents),0) net
-    FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.kind='booking' AND f.status IN ('succeeded','pending') AND f.created_at >= ? AND f.created_at < ?`, from, to);
-  const gross = pay.gross + corp.gross - ref.gross;
-  const vat = pay.vat + corp.vat - ref.vat;
+  const ref = get(`SELECT COALESCE(SUM(f.amount_cents),0) gross, COALESCE(SUM(f.vat_cents),0) vat
+    FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.kind='booking' AND f.reason IN ${REAL_REFUNDS} AND f.status IN ('succeeded','pending') AND f.created_at >= ? AND f.created_at < ?`, from, to);
+  const sessions = pay.gross - settled.gross;
+  const gross = sessions + corp.gross - ref.gross;
+  const vat = pay.vat - settled.vat + corp.vat - ref.vat;
   return {
     gross_cents: gross, vat_cents: vat, net_cents: gross - vat,
-    individual_cents: pay.gross - ref.gross, corporate_cents: corp.gross, refunds_cents: ref.gross, payments_gross_cents: pay.gross,
+    sessions_cents: sessions, individual_cents: sessions - ref.gross, corporate_cents: corp.gross, refunds_cents: ref.gross,
   };
 }
 function walletStats() {
@@ -42,8 +55,8 @@ function walletStats() {
     outstanding_cents: W.totalOutstanding(),
     customers_with_balance: get('SELECT COUNT(*) n FROM (SELECT user_id FROM wallet_transactions GROUP BY user_id HAVING SUM(amount_cents) > 0)').n,
     topups_month: top(ms), topups_all: top(0),
-    refunds_to_wallet_month_cents: get("SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE type='refund' AND created_at >= ?", ms).n,
-    refunds_to_wallet_all_cents: get("SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE type='refund'").n,
+    refunds_to_wallet_month_cents: get(`SELECT COALESCE(SUM(w.amount_cents),0) n FROM wallet_transactions w JOIN refunds f ON f.id=w.refund_id WHERE w.type='refund' AND f.reason IN ${REAL_REFUNDS} AND w.created_at >= ?`, ms).n,
+    refunds_to_wallet_all_cents: get(`SELECT COALESCE(SUM(w.amount_cents),0) n FROM wallet_transactions w JOIN refunds f ON f.id=w.refund_id WHERE w.type='refund' AND f.reason IN ${REAL_REFUNDS}`).n,
     card_cashouts_cents: get("SELECT COALESCE(-SUM(amount_cents),0) n FROM wallet_transactions WHERE type='cashout'").n,
   };
 }
@@ -273,14 +286,47 @@ r.get('/finance', (req, res) => {
     test_mode_share: get("SELECT COALESCE(SUM(amount_cents),0) n FROM payments WHERE mode='test' AND status IN ('succeeded','refunded','partially_refunded')").n,
     open_invoices: get("SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) total FROM corporate_invoices WHERE status='open'"),
     wallet: walletStats(),
+    vat_quarters: vatQuarters(),
+    sessions: sessionRevenue(),
   });
 });
+function vatQuarters() {
+  const p = parts(Date.now());
+  const out = [];
+  for (let i = 0; i < 4; i++) {
+    let q = Math.floor((p.m - 1) / 3) - i; let y = p.y;
+    while (q < 0) { q += 4; y -= 1; }
+    const f = `${y}-${String(q * 3 + 1).padStart(2, '0')}-01`;
+    const nx = q === 3 ? `${y + 1}-01-01` : `${y}-${String(q * 3 + 4).padStart(2, '0')}-01`;
+    out.push({ label: `${y} Q${q + 1}`, ...revenueBetween(localToUtc(f, 0), localToUtc(nx, 0)) });
+  }
+  return out;
+}
+/** One line per session: revenue net of open-session settlements, real refunds shown separately. */
+function sessionRevenue() {
+  return all(`SELECT r.id, r.reference, r.type, r.status, r.start_at, r.created_at, r.price_cents, r.is_sample,
+      (SELECT COUNT(*) FROM reservation_participants x WHERE x.reservation_id=r.id AND x.status='confirmed') participants,
+      (SELECT COALESCE(SUM(x.corporate_minutes),0) FROM reservation_participants x WHERE x.reservation_id=r.id AND x.status IN ('confirmed','cancelled')) corporate_minutes,
+      (SELECT COALESCE(SUM(p.amount_cents),0) FROM payments p WHERE p.reservation_id=r.id AND p.kind='booking' AND p.status IN ('succeeded','refunded','partially_refunded')) paid,
+      (SELECT COALESCE(SUM(p.vat_cents),0) FROM payments p WHERE p.reservation_id=r.id AND p.kind='booking' AND p.status IN ('succeeded','refunded','partially_refunded')) paid_vat,
+      (SELECT COALESCE(SUM(f.amount_cents),0) FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.reservation_id=r.id AND f.reason IN ${SETTLED}) settled,
+      (SELECT COALESCE(SUM(f.vat_cents),0) FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.reservation_id=r.id AND f.reason IN ${SETTLED}) settled_vat,
+      (SELECT COALESCE(SUM(f.amount_cents),0) FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.reservation_id=r.id AND f.reason IN ${REAL_REFUNDS}) refunded,
+      (SELECT COALESCE(SUM(f.vat_cents),0) FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.reservation_id=r.id AND f.reason IN ${REAL_REFUNDS}) refunded_vat
+    FROM reservations r WHERE r.type != 'blocked' AND r.status IN ('confirmed','cancelled') ORDER BY r.created_at DESC LIMIT 200`)
+    .map((x) => ({
+      id: x.id, reference: x.reference, type: x.type, status: x.status, start_at: x.start_at, booked_at: x.created_at, is_sample: x.is_sample,
+      participants: x.participants, corporate_minutes: x.corporate_minutes, price_cents: x.price_cents,
+      revenue_cents: x.paid - x.settled - x.refunded, vat_cents: x.paid_vat - x.settled_vat - x.refunded_vat, refunded_cents: x.refunded,
+    }));
+}
 r.get('/transactions', (req, res) => {
   const rows = all(`SELECT p.*, pr.first_name, pr.last_name, u.email, r.reference reservation_reference FROM payments p
     LEFT JOIN users u ON u.id=p.user_id LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id LEFT JOIN reservations r ON r.id=p.reservation_id
     WHERE p.status != 'expired' ORDER BY p.created_at DESC LIMIT 1000`);
+  // Open-session price-drop settlements are part of the session, not refunds: they are not listed here.
   const refunds = all(`SELECT f.*, p.reference payment_reference, pr.first_name, pr.last_name FROM refunds f JOIN payments p ON p.id=f.payment_id
-    LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id ORDER BY f.created_at DESC LIMIT 500`);
+    LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE f.reason NOT IN ${SETTLED} ORDER BY f.created_at DESC LIMIT 500`);
   if (req.query.format === 'csv') {
     const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [['reference', 'date', 'customer', 'email', 'description', 'status', 'provider', 'mode', 'gross_eur', 'vat_eur', 'net_eur', 'vat_rate', 'discount_eur', 'refunded_eur'].join(',')];

@@ -83,6 +83,7 @@ app.get('/api/public/config', (req, res) => {
     packages: all('SELECT code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description FROM corporate_packages WHERE active=1 ORDER BY sort'),
     payments: { provider: P.provider(), mode: config.paymentMode },
     wallet: S.getSetting('wallet'),
+    access_reveal_minutes: S.getSetting('access').early_entry_minutes,
     email_mode: emailMode(),
     dev: config.devTools,
   });

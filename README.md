@@ -48,8 +48,16 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Open session:** the host pays the full price, so a session is never confirmed underpaid. Each person who joins pays `price ÷ participants` (€20, €13.33, €10). The moment a joiner is confirmed, earlier participants get the difference back in their wallet, so everyone ends up paying an equal share. Rounding cents go to the earliest participants, so shares always add up exactly to the slot price. Refunds can never take the total collected below the slot price minus any discounts. If a participant leaves, the others are never charged more.
 - **Capacity and races:** every check-and-write runs inside one serialised SQLite transaction (`BEGIN IMMEDIATE`). A partial unique index also guarantees one active reservation per slot. The test suite fires two simultaneous requests for the last place and asserts exactly one succeeds.
 - **Top-ups:** a top-up checkout expires after 30 minutes. If the money still arrives after that, it is credited anyway.
-- **Cancellation:** full refund ≥ 24 h before the session, 50% ≥ 6 h before (both configurable). Corporate hours are restored ≥ 24 h before. Cancelling revokes the access credential immediately.
+- **Cancellation:** cancelling at least 4 h before the session refunds the full price to the wallet automatically; later cancellations are not refunded (configurable in Admin → Settings → Cancellation & refunds). Corporate hours are restored ≥ 4 h before. Cancelling revokes the access credential immediately.
+- **Access pass:** the PIN and QR code are only returned by the API (and only rendered in the app) from 5 minutes before the start (Admin → Settings → Access, “QR/PIN visible & door open”). Before that the app shows a lock with a countdown; the QR endpoint answers `403 not_yet_available`. PINs are never emailed.
+- **Revenue reporting:** an open session counts once at its full price. When someone joins, the participants' shares are rebalanced inside the wallet, but those internal adjustments are netted out of revenue and are not listed as refunds. Only real refunds (cancellations, admin refunds) reduce revenue, on the date of the refund. Wallet top-ups are prepaid balance, not revenue. Admin → Finance shows revenue incl./excl. VAT, VAT per quarter and revenue per session.
 - **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked. Top-ups are recorded as prepaid balance (no VAT, not revenue); revenue and VAT are recorded on each booking paid from the wallet, and every booking has its own receipt. Have your accountant confirm this treatment for your situation.
+
+## Languages
+
+The customer website and app are in English by default; customers can switch to Dutch (EN/NL toggle in the site header, on the login screens and under Profile → Language). The choice is stored in the browser and on the account, and emails are sent in the customer's language. The admin dashboard is always Dutch.
+
+Translations live in `public/assets/js/i18n-nl.js`: keys are the exact English UI text, values the Dutch text; `{0}`, `{1}`… stand for numbers, amounts and times. To find untranslated text, open the site in Dutch and run `window.__i18nMissing` in the browser console. Email templates (EN and NL) are in `server/lib/notify.js`.
 
 ## Architecture
 

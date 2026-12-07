@@ -87,6 +87,12 @@ r.post('/wallet/topup', A.rateLimit('topup', 20, 15 * 60e3), wrap(async (req, re
   res.status(201).json(await B.startTopup(req.user, Math.round(Number(req.body?.amount_cents))));
 }));
 
+/** Preferred language for the app and emails ('en' | 'nl'). */
+r.put('/me/lang', (req, res) => {
+  const lang = req.body?.lang === 'nl' ? 'nl' : 'en';
+  run('UPDATE users SET lang=? WHERE id=?', lang, req.user.id);
+  res.json({ lang });
+});
 r.patch('/me', wrap(async (req, res) => {
   const b = req.body || {};
   const first = clean(b.first_name, 60); const last = clean(b.last_name, 60); const phone = clean(b.phone, 30);
@@ -213,6 +219,7 @@ r.post('/payments/:ref/abandon', wrap(async (req, res) => {
 r.get('/access/:id/qr.svg', wrap(async (req, res) => {
   const c = get('SELECT * FROM access_credentials WHERE id=? AND user_id=?', Number(req.params.id), req.user.id);
   if (!c || c.status !== 'active') fail(404, 'Access pass not found');
+  if (AC.credentialState(c) !== 'active') fail(403, 'Your access code becomes available shortly before your session', 'not_yet_available');
   const svg = await QRCode.toString(`PRIVORA:ACCESS:${c.token}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#080808', light: '#ffffff' } });
   res.set('Cache-Control', 'private, no-store').type('image/svg+xml').send(svg);
 }));

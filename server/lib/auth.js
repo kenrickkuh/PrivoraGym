@@ -68,7 +68,7 @@ function readCookie(req) {
 }
 
 function loadUser(id) {
-  const u = get(`SELECT u.id, u.email, u.role, u.status, u.email_verified_at, u.created_at,
+  const u = get(`SELECT u.id, u.email, u.role, u.status, u.email_verified_at, u.created_at, u.lang,
       p.first_name, p.last_name, p.phone, p.avatar_path, p.discount_eligible
     FROM users u LEFT JOIN customer_profiles p ON p.user_id = u.id WHERE u.id = ?`, id);
   return u || null;
@@ -138,7 +138,7 @@ function publicUser(u) {
     email_verified: !!u.email_verified_at,
     first_name: u.first_name, last_name: u.last_name, phone: u.phone,
     avatar_url: u.avatar_path ? `/uploads/${u.avatar_path}` : null,
-    created_at: u.created_at,
+    created_at: u.created_at, lang: u.lang || 'en',
   };
 }
 

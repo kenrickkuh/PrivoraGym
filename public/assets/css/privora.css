@@ -198,3 +198,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 
 /* ---------- monogram ---------- */
 .monogram { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--gold-line); border-radius: 50%; color: var(--gold); font-family: var(--display); font-size: 22px; }
+
+/* language switch */
+.lang-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; padding: 2px; gap: 2px; }
+.lang-toggle button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 11px; letter-spacing: .14em; padding: 5px 10px; border-radius: 999px; cursor: pointer; }
+.lang-toggle button.active { background: var(--gold-soft); color: var(--gold-2); }

@@ -147,7 +147,14 @@ test('private booking: paid from wallet, VAT split, access credential, double-bo
   const ref = r.body.payment.reference;
   const bk = r.body.reservation;
   assert.equal(bk.status, 'confirmed');
-  assert.match(bk.my.access.pin, /^\d{6}$/);
+  // PIN and QR stay hidden until the access window opens (5 min before the start)
+  assert.equal(bk.my.access.pin, null);
+  assert.equal(bk.my.access.qr_url, null);
+  assert.equal(bk.my.access.reveal_at, bk.start_at - 5 * 60000);
+  const credId = bk.my.access.id;
+  assert.equal((await a('GET', `/api/access/${credId}/qr.svg`)).status, 403);
+  bk.my.access.pin = get('SELECT pin FROM access_credentials WHERE id=?', credId).pin;
+  assert.ok(!JSON.stringify(get("SELECT body_text FROM notifications WHERE template='booking_confirmed' ORDER BY id DESC LIMIT 1")).includes(bk.my.access.pin), 'PIN is not emailed');
   // slot taken -> nobody else can take it, and b is not charged
   r = await b('POST', '/api/bookings', { start_at: at(10), type: 'shared' });
   assert.equal(r.status, 409);
@@ -161,6 +168,9 @@ test('private booking: paid from wallet, VAT split, access credential, double-bo
   assert.equal(v.reason, 'not_yet_valid');
   const now = Date.now();
   run('UPDATE access_credentials SET valid_from=?, valid_until=? WHERE reservation_id=?', now - 60000, now + 60000, bk.id);
+  const revealed = (await a('GET', `/api/bookings/${bk.id}`)).body.booking.my.access;
+  assert.equal(revealed.pin, bk.my.access.pin, 'PIN visible once the window is open');
+  assert.equal((await a('GET', `/api/access/${credId}/qr.svg`)).status, 200);
   v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'test-device-key' }, body: JSON.stringify({ pin: bk.my.access.pin }) }).then((x) => x.json());
   assert.equal(v.result, 'granted');
   v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'wrong' }, body: JSON.stringify({ pin: bk.my.access.pin }) });
@@ -375,4 +385,45 @@ test('admin: overview, settings change applies to prices', async () => {
   assert.equal(r.status, 200);
   assert.ok(r.body.totals.all_time.gross_cents > 0);
   assert.equal(r.body.totals.all_time.gross_cents, r.body.totals.all_time.net_cents + r.body.totals.all_time.vat_cents);
+});
+
+test('cancellation: full refund to wallet from 4 h before, nothing later', async () => {
+  const u = await newCustomer('Vic', 'vic@example.com');
+  await topup(u, 8000);
+  let r = await u('POST', '/api/bookings', { start_at: at(19), type: 'private' });
+  const pid = r.body.reservation.my.participant_id;
+  const rid = r.body.reservation.id;
+  // move the session to 3 hours from now: too late for a refund
+  const soon = Date.now() + 3 * 3600e3;
+  run('UPDATE reservations SET start_at=?, end_at=? WHERE id=?', soon, soon + 3600e3, rid);
+  r = await u('GET', `/api/bookings/${rid}`);
+  assert.equal(r.body.booking.my.cancellation.refund_percent, 0);
+  // 5 hours before: full refund
+  const later = Date.now() + 5 * 3600e3;
+  run('UPDATE reservations SET start_at=?, end_at=? WHERE id=?', later, later + 3600e3, rid);
+  r = await u('GET', `/api/bookings/${rid}`);
+  assert.equal(r.body.booking.my.cancellation.refund_percent, 100);
+  await u('POST', `/api/participants/${pid}/cancel`, {});
+  assert.equal(await balanceOf(u), 8000);
+});
+
+test('admin revenue: an open session counts once at its full price, settlements are not refunds', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const before = (await admin('GET', '/api/admin/finance?period=day')).body.totals.all_time;
+  const h = await newCustomer('Xan', 'xan@example.com');
+  const j = await newCustomer('Yor', 'yor@example.com');
+  await topup(h, 4000); await topup(j, 4000);
+  const r = await h('POST', '/api/bookings', { start_at: util.localToUtc(util.addDays(date, 6), 10 * 60), type: 'shared' });
+  await j('POST', `/api/bookings/${r.body.reservation.id}/join`, {});
+  const f = (await admin('GET', '/api/admin/finance?period=day')).body;
+  const after = f.totals.all_time;
+  assert.equal(after.gross_cents - before.gross_cents, 4000, 'one session = €40 revenue');
+  assert.equal(after.refunds_cents - before.refunds_cents, 0, 'price drop is not a refund');
+  assert.equal(after.vat_cents - before.vat_cents, 694);
+  const line = f.sessions.find((x) => x.id === r.body.reservation.id);
+  assert.equal(line.revenue_cents, 4000);
+  assert.equal(line.participants, 2);
+  const tx = (await admin('GET', '/api/admin/transactions')).body;
+  assert.ok(!tx.refunds.some((x) => x.reason === 'shared_rebalance'));
 });

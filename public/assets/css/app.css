@@ -158,3 +158,6 @@
 .preset:hover { border-color: #444; }
 .preset.active { border-color: var(--gold); color: var(--gold-2); background: var(--gold-soft); }
 .wallet-info svg { flex: none; color: var(--gold); margin-top: 2px; }
+.pass-locked { text-align: center; }
+.pass-locked .lock-ring { width: 86px; height: 86px; border-radius: 50%; border: 1px solid rgba(197, 164, 90, .45); display: grid; place-items: center; color: var(--gold); margin: 22px auto 18px; background: var(--gold-soft); }
+.countdown-big { font-family: var(--display); font-size: 40px; font-weight: 300; color: var(--gold-2); margin-top: 14px; font-variant-numeric: tabular-nums; }

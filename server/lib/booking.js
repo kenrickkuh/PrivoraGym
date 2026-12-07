@@ -345,8 +345,8 @@ function confirmParticipant(partId, paymentId) {
   const cred = access.issueCredential(part.id);
   const s = getSetting('access');
   effects.notifications.push([part.user_id, 'booking_confirmed', {
-    reservation_id: r.id, reference: r.reference, type: r.type, when: fmtDateTime(r.start_at), pin: cred.pin,
-    window: `${localTime(cred.valid_from)} – ${localTime(cred.valid_until)} (${s.early_entry_minutes} min early entry)`,
+    reservation_id: r.id, reference: r.reference, type: r.type, when: fmtDateTime(r.start_at),
+    window: `${localTime(cred.valid_from)} – ${localTime(cred.valid_until)}`, reveal_minutes: s.early_entry_minutes,
   }, { reservationId: r.id }]);
   if (paymentId) {
     const p = get('SELECT * FROM payments WHERE id=?', paymentId);
@@ -643,7 +643,7 @@ function checkLoyalty(userId) {
   insert('INSERT INTO loyalty_awards (user_id, code_id, window_start, created_at) VALUES (?,?,?,?)', userId, id, since, Date.now());
   notifyLater(userId, 'discount_issued', {
     code, percent: L.discount_percent, until: new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
-    reason: `You completed ${L.bookings_required} bookings within ${L.window_days} days. Here is a personal thank-you.`,
+    loyalty: { bookings: L.bookings_required, days: L.window_days },
   });
   return code;
 }
@@ -656,8 +656,7 @@ function sendReminders() {
     WHERE rp.status='confirmed' AND r.status='confirmed' AND rp.reminder_sent_at IS NULL AND r.start_at > ? AND r.start_at <= ?`, now, now + h * 3600000);
   for (const d of due) {
     run('UPDATE reservation_participants SET reminder_sent_at=? WHERE id=?', now, d.id);
-    const cred = get("SELECT pin FROM access_credentials WHERE participant_id=? AND status='active'", d.id);
-    notifyLater(d.user_id, 'reminder', { reservation_id: d.rid, reference: d.reference, when: fmtDateTime(d.start_at), pin: cred?.pin || '—' }, { reservationId: d.rid });
+    notifyLater(d.user_id, 'reminder', { reservation_id: d.rid, reference: d.reference, when: fmtDateTime(d.start_at), reveal_minutes: getSetting('access').early_entry_minutes }, { reservationId: d.rid });
   }
   return due.length;
 }
@@ -702,10 +701,15 @@ function reservationDetail(reservationId, viewerId, isAdmin = false) {
       discount_cents: mine.discount_cents, discount_code: code?.code || null, amount_due_cents: mine.amount_due_cents, paid_cents: mine.paid_cents,
       corporate_minutes: mine.corporate_minutes, hold_expires_at: mine.hold_expires_at,
       payments: pays.map(payments.publicPayment), refunds: refunds.map((f) => ({ amount_cents: f.amount_cents, reason: f.reason, status: f.status, created_at: f.created_at })),
-      access: cred ? {
-        id: cred.id, pin: mine.status === 'confirmed' ? cred.pin : null, valid_from: cred.valid_from, valid_until: cred.valid_until,
-        state: access.credentialState(cred), qr_url: mine.status === 'confirmed' ? `/api/access/${cred.id}/qr.svg` : null,
-      } : null,
+      // The PIN and QR code are only released once the access window opens (a few minutes before the start).
+      access: cred ? (() => {
+        const st = access.credentialState(cred);
+        const reveal = mine.status === 'confirmed' && st === 'active';
+        return {
+          id: cred.id, pin: reveal ? cred.pin : null, valid_from: cred.valid_from, valid_until: cred.valid_until, reveal_at: cred.valid_from,
+          state: st, revealed: reveal, qr_url: reveal ? `/api/access/${cred.id}/qr.svg` : null,
+        };
+      })() : null,
       cancellation: mine.status === 'confirmed' && now < r.start_at ? cancellationPreview({ id: viewerId }, mine.id, false) : null,
     };
   }

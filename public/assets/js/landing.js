@@ -1,4 +1,9 @@
-import { api, eur, esc, icon, pct, pwa, showInstallSheet, revealOnScroll, toast, busy, formData } from './core.js';
+import { api, eur, esc, icon, pct, pwa, showInstallSheet, revealOnScroll, toast, busy, formData, lang, setLang } from './core.js';
+
+document.querySelectorAll('[data-lang]').forEach((b) => {
+  b.classList.toggle('active', b.dataset.lang === lang);
+  b.onclick = () => { if (b.dataset.lang !== lang) setLang(b.dataset.lang); };
+});
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -68,8 +73,12 @@ $('#splitPrice').textContent = eur(Math.floor(price / 2));
 const faqs = [
   ['What exactly do I book?', `You reserve the entire Privora gym for a ${cfg?.duration_minutes || 60}-minute session. In a private session, nobody else can enter. In an open session, up to ${max} people can train together.`],
   ['How does open training pricing work?', `The session price (${eur(price)}) is split equally between all participants. When you open a session you pay the full price; each time someone joins, the price per person drops and the difference goes straight back to your Privora wallet. With ${max} people, everyone pays ${eur(Math.floor(price / max))}.`],
-  ['How do I get into the gym?', 'After booking you receive a personal QR code and PIN in the app. They become active a few minutes before your session and expire shortly after. Cancelled bookings are invalidated immediately.'],
-  ['Can I cancel?', `Yes. Cancel up to ${cfg?.cancellation.full_refund_hours ?? 24} hours before your session for a full refund; up to ${cfg?.cancellation.partial_refund_hours ?? 6} hours before for ${cfg?.cancellation.partial_refund_percent ?? 50}%. Later cancellations are not refunded. Refunds are credited to your Privora wallet immediately.`],
+  ['How do I get into the gym?', `Your personal QR code and door PIN appear in the app ${cfg?.access_reveal_minutes ?? 5} minutes before your session starts, and expire shortly after it ends. Cancelled bookings are invalidated immediately.`],
+  ['Can I cancel?', (() => {
+    const c = cfg?.cancellation || { full_refund_hours: 4, partial_refund_percent: 0 };
+    const partial = c.partial_refund_percent && c.partial_refund_hours < c.full_refund_hours ? ` Up to ${c.partial_refund_hours} hours before, you get ${c.partial_refund_percent}% back.` : '';
+    return `Yes. Cancel at least ${c.full_refund_hours} hours before your session and you get a full refund, automatically credited to your Privora wallet.${partial} Later cancellations are not refunded.`;
+  })()],
   ['Is there staff on site?', 'Privora is a self-service facility without permanent staff. The space is monitored for safety, and you can reach us by phone during opening hours.'],
   ['How does paying work?', `You top up your personal Privora wallet${cfg?.wallet ? ` (from ${eur(cfg.wallet.min_topup_cents)})` : ''} through Stripe — cards, Apple Pay, Google Pay and Bancontact where available. Every booking is then paid instantly from your balance, with its own VAT receipt. Refunds and price drops in open sessions go straight back to your wallet. Company employees can book with corporate credits.`],
   ['Do I need to download an app?', 'No. Privora works in any browser, and you can install it on your iPhone or Android home screen in seconds — no app store required.'],

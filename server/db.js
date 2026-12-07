@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'customer' REFERENCES roles(name),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','suspended')),
   email_verified_at INTEGER,
+  lang TEXT NOT NULL DEFAULT 'en',
   is_sample INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -387,6 +388,8 @@ function widenChecks() {
 }
 widenChecks();
 db.exec(SCHEMA);
+// Older databases: add columns introduced later.
+if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'lang')) db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
 
 // ---- helpers --------------------------------------------------------------
 const stmtCache = new Map();

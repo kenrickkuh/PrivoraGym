@@ -34,10 +34,10 @@ const DEFAULTS = {
     sun: { open: '08:00', close: '20:00', closed: false },
   },
   cancellation: {
-    full_refund_hours: 24,
-    partial_refund_hours: 6,
-    partial_refund_percent: 50,
-    corporate_restore_hours: 24,
+    full_refund_hours: 4,         // cancel >= 4 h before: automatic full refund to the wallet
+    partial_refund_hours: 4,      // no partial tier by default
+    partial_refund_percent: 0,
+    corporate_restore_hours: 4,
   },
   loyalty: {
     enabled: true,
@@ -49,7 +49,7 @@ const DEFAULTS = {
     min_account_age_days: 0,
   },
   access: {
-    early_entry_minutes: 10,
+    early_entry_minutes: 5,       // access window opens (and PIN/QR are shown) 5 min before the start
     grace_minutes: 10,
     provider: 'none',            // none | nuki | salto_ks | igloohome | custom_webhook
     door_id: 'privora-main',

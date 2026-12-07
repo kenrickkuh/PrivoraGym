@@ -1,6 +1,6 @@
 import {
   api, esc, eur, pct, fmt, todayStr, addDays, dateNoon, relDay, initials, icon, toast, toastErr, sheet, confirmSheet,
-  busy, formData, router, go, pwa, showInstallSheet, downloadICS,
+  busy, formData, router, go, pwa, showInstallSheet, downloadICS, lang, setLang,
 } from './core.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -16,6 +16,14 @@ async function loadMe() {
 }
 const [cfg] = await Promise.all([api('GET', '/api/public/config').catch(() => null), loadMe().catch(() => {})]);
 state.cfg = cfg;
+if (state.me && state.me.lang !== lang) api('PUT', '/api/me/lang', { lang }).catch(() => {});
+/** Language switch: remembered on this device and on the account (used for emails). */
+async function switchLang(l) {
+  if (state.me) await api('PUT', '/api/me/lang', { lang: l }).catch(() => {});
+  setLang(l);
+}
+const langToggle = () => `<div class="lang-toggle" role="group" aria-label="Language"><button data-lang="en" class="${lang === 'en' ? 'active' : ''}">EN</button><button data-lang="nl" class="${lang === 'nl' ? 'active' : ''}">NL</button></div>`;
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-lang]'); if (b && b.dataset.lang !== lang) switchLang(b.dataset.lang); });
 setTimeout(() => $('#splash').classList.add('gone'), 250);
 
 // ------------------------------------------------------------------ chrome
@@ -82,7 +90,7 @@ document.addEventListener('click', async (e) => {
 
 // ------------------------------------------------------------------ AUTH
 function authShell(inner) {
-  chrome({ tabs: false, right: '<a href="/" class="btn btn-text small">Website</a>' });
+  chrome({ tabs: false, right: `<div class="row" style="gap:6px">${langToggle()}<a href="/" class="btn btn-text small">Website</a></div>` });
   view.classList.add('auth-view');
   view.innerHTML = `<div class="auth-bg"></div><div class="auth fade-in">${inner}</div>`;
 }
@@ -133,7 +141,7 @@ function registerPage(_, q) {
     busy(e.submitter, async () => {
       try {
         const data = formData(e.target);
-        await api('POST', '/api/auth/register', data);
+        await api('POST', '/api/auth/register', { ...data, lang });
         await loadMe();
         authShell(`<div class="center"><div class="success-mark">${icon('mail', 34, 1.2)}</div>
           <h1 class="display" style="font-size:44px">Check your inbox.</h1>
@@ -216,7 +224,7 @@ const homePage = requireLogin(async () => {
         <div class="big-time" style="margin-top:22px">${next.time}</div>
         <div class="muted" style="margin-top:6px">${esc(relDay(next.date))} · ${fmt.day(next.start_at)} · until ${next.end_time}</div>
         ${next.type === 'shared' ? `<div class="small" style="margin-top:12px">${next.participants_count} of ${next.capacity} participants ${capacityDots(next.participants_count, next.capacity)}</div>` : ''}
-        <div class="row" style="margin-top:22px;gap:10px"><span class="btn btn-outline btn-sm">${icon('qr', 16)} Access pass</span>${next.my?.status === 'pending' ? '<span class="btn btn-gold btn-sm">Complete payment</span>' : ''}</div>
+        <div class="row" style="margin-top:22px;gap:10px"><span class="btn btn-outline btn-sm">${icon('qr', 16)} ${next.my?.access?.revealed ? 'Access pass' : 'View booking'}</span>${next.my?.status === 'pending' ? '<span class="btn btn-gold btn-sm">Complete payment</span>' : ''}</div>
       </a>` : `<div class="card fade-in center" style="padding:34px 22px"><div class="muted">No upcoming sessions.</div><div class="display" style="font-size:30px;margin-top:6px">The gym is waiting.</div></div>`}
     <a href="#/book" class="btn btn-gold btn-lg btn-block cta-book">${icon('calendar', 18)} Book a session</a>
     <a class="card card-link wallet-card fade-in" href="#/wallet"><div class="row" style="gap:16px"><span class="ico">${icon('wallet', 22)}</span>
@@ -378,6 +386,7 @@ function priceRows(q) {
 }
 function policyLine() {
   const c = state.cfg?.cancellation; if (!c) return '';
+  if (!c.partial_refund_percent || c.partial_refund_hours >= c.full_refund_hours) return `Free cancellation up to ${c.full_refund_hours} h before the start · later cancellations are not refunded.`;
   return `Free cancellation up to ${c.full_refund_hours} h before · ${c.partial_refund_percent}% refund up to ${c.partial_refund_hours} h before.`;
 }
 function paymentNote() {
@@ -611,10 +620,11 @@ const confirmedPage = requireLogin(async ({ id }) => {
       <div class="row between">${typeBadge(b.type)}<span class="muted small">${esc(b.reference)}</span></div>
       <div class="display" style="font-size:44px">${b.time} – ${b.end_time}</div><div class="muted">${fmt.day(b.start_at)}</div><hr class="hr" style="margin:6px 0">
       <div class="kv"><span>Paid</span><span>${b.my.corporate_minutes ? `${hrs(b.my.corporate_minutes)} company hours` : eur(b.my.paid_cents)}</span></div>
-      ${b.my.access ? `<div class="kv"><span>Access PIN</span><span class="gold" style="letter-spacing:.3em">${esc(b.my.access.pin)}</span></div><div class="kv"><span>Access window</span><span>${fmt.time(b.my.access.valid_from)} – ${fmt.time(b.my.access.valid_until)}</span></div>` : ''}
+      ${b.my.access ? `<div class="kv"><span>Access</span><span>${fmt.time(b.my.access.valid_from)} – ${fmt.time(b.my.access.valid_until)}</span></div>` : ''}
     </div>
-    <p class="muted small center" style="margin-top:14px">A confirmation and receipt have been sent to ${esc(state.me.email)}.</p>
-    <div class="stack" style="--gap:10px;margin-top:10px"><a href="#/booking/${b.id}" class="btn btn-gold btn-lg btn-block">${icon('qr', 18)} View access pass</a>
+    ${b.my.access ? `<div class="notice" style="margin-top:14px">${icon('lock', 18)}<div class="small">For your security, your QR code and door PIN appear in the app ${Math.round((b.start_at - b.my.access.reveal_at) / 60000)} minutes before your session starts.</div></div>` : ''}
+    <p class="muted small center" style="margin-top:14px">A confirmation and receipt have been sent to <span data-no-i18n>${esc(state.me.email)}</span>.</p>
+    <div class="stack" style="--gap:10px;margin-top:10px"><a href="#/booking/${b.id}" class="btn btn-gold btn-lg btn-block">${icon('qr', 18)} View booking</a>
     <button class="btn btn-ghost btn-block" id="ics">${icon('calendar', 16)} Add to calendar</button><a href="#/" class="btn btn-text" style="justify-self:center">Back to home</a></div>`;
   $('#ics').onclick = () => downloadICS(b);
 });
@@ -643,6 +653,7 @@ const bookingsPage = requireLogin(async (_, q) => {
     : `<div class="empty"><div class="ico">${icon('bookings', 22)}</div>${tab === 'upcoming' ? 'No upcoming sessions.' : tab === 'past' ? 'No past sessions yet.' : 'No cancelled bookings.'}${tab === 'upcoming' ? '<br><a href="#/book" class="btn btn-gold" style="margin-top:18px">Book a session</a>' : ''}</div>`}`;
 });
 
+let revealTimer;
 const bookingDetailPage = requireLogin(async ({ id }) => {
   chrome({ title: 'Booking', back: '/bookings' });
   loading();
@@ -650,7 +661,8 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
   const my = b.my;
   const a = my?.access;
   const pending = my?.status === 'pending';
-  const showPass = my?.status === 'confirmed' && a && ['scheduled', 'active'].includes(a.state) && b.status === 'confirmed';
+  const showPass = my?.status === 'confirmed' && a && a.state === 'active' && a.revealed && b.status === 'confirmed';
+  const lockedPass = my?.status === 'confirmed' && a && a.state === 'scheduled' && b.status === 'confirmed';
   const pin = a?.pin ? a.pin.split('').map((d) => `<span>${esc(d)}</span>`).join('') : '';
   const stateLabel = { scheduled: `Activates ${fmt.dayShort(a?.valid_from || 0)} at ${fmt.time(a?.valid_from || 0)}`, active: 'Active now', expired: 'Expired', revoked: 'Revoked' }[a?.state] || '';
   const pendingPay = my?.payments.find((p) => p.status === 'pending');
@@ -662,6 +674,14 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
     ${pending && pendingPay ? `<div class="card card-gold" style="margin-top:22px"><div class="h4">Payment required</div><p class="muted small">Your place is held until ${fmt.time(my.hold_expires_at)}. Complete payment to confirm.</p>
       <a class="btn btn-gold btn-block" href="${pendingPay.provider === 'stripe' ? esc(pendingPay.checkout_url) : `#/pay/${pendingPay.reference}`}">Pay ${eur(pendingPay.amount_cents)}</a></div>` : ''}
 
+    ${lockedPass ? `<div class="section-title"><h2>Access pass</h2></div>
+      <div class="pass pass-locked">
+        <div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>
+        <div class="lock-ring">${icon('lock', 34, 1.2)}</div>
+        <div class="h4">Your QR code and PIN appear ${Math.round((b.start_at - a.reveal_at) / 60000)} minutes before your session.</div>
+        <div class="muted small" style="margin-top:8px">Available from <span>${fmt.dayShort(a.reveal_at)} · ${fmt.time(a.reveal_at)}</span></div>
+        <div class="countdown-big" id="revealCd"></div>
+      </div>` : ''}
     ${showPass ? `<div class="section-title"><h2>Access pass</h2></div>
       <div class="pass">
         <div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>
@@ -693,6 +713,17 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
       ${b.cancel_reason && b.phase === 'cancelled' ? `<p class="muted small center">${esc(b.cancel_reason)}</p>` : ''}
     </div></div>`;
   $('#ics') && ($('#ics').onclick = () => downloadICS(b));
+  if (lockedPass) {
+    clearInterval(revealTimer);
+    const tick = () => {
+      const el = $('#revealCd'); if (!el) return clearInterval(revealTimer);
+      const ms = a.reveal_at - Date.now();
+      if (ms <= 0) { clearInterval(revealTimer); bookingDetailPage({ id }); return; }
+      const h = Math.floor(ms / 3600e3); const m = Math.floor(ms / 60000) % 60; const sec = Math.floor(ms / 1000) % 60;
+      el.textContent = h >= 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(sec).padStart(2, '0')}`;
+    };
+    tick(); revealTimer = setInterval(tick, 1000);
+  }
   $('#invite') && ($('#invite').onclick = async () => {
     const url = `${location.origin}/app/#/book?date=${b.date}&slot=${b.start_at}`;
     const text = `Join my open training session at PRIVORA on ${fmt.day(b.start_at)} at ${b.time} — just ${eur(b.next_join_price_cents)}.`;
@@ -722,12 +753,13 @@ const profilePage = requireLogin(() => {
     <div class="menu-list">${item('#/profile/edit', 'user', 'Personal information')}${item('#/wallet', 'wallet', 'Wallet', '<span class="muted small" id="walBal"></span>')}${item('#/profile/payments', 'card', 'Payment history')}${item('#/profile/codes', 'tag', 'Discount codes')}${item('#/profile/notifications', 'bell', 'Notifications')}${item('#/profile/security', 'shield', 'Password & security')}</div>
     ${state.corporate ? `<div class="section-title"><h2>Company</h2></div><div class="menu-list">${item('#/company', 'building', esc(state.corporate.company), `<span class="muted small">${esc(state.corporate.package)}</span>`)}</div>` : ''}
     <div class="section-title"><h2>App</h2></div>
-    <div class="menu-list"><button class="menu-item" id="install"><span class="mi">${icon('phone', 20)}</span><span>Install Privora</span><span class="muted small" id="instState"></span><span class="chev">${icon('chevron', 18)}</span></button>
+    <div class="menu-list"><div class="menu-item"><span class="mi">${icon('globe', 20)}</span><span>Language</span><span class="grow"></span>${langToggle()}</div>
+      <button class="menu-item" id="install"><span class="mi">${icon('phone', 20)}</span><span>Install Privora</span><span class="muted small" id="instState"></span><span class="chev">${icon('chevron', 18)}</span></button>
       <a class="menu-item" href="/#faq"><span class="mi">${icon('info', 20)}</span><span>Help &amp; FAQ</span><span class="chev">${icon('chevron', 18)}</span></a>
       <a class="menu-item" href="/#contact"><span class="mi">${icon('mail', 20)}</span><span>Contact Privora</span><span class="chev">${icon('chevron', 18)}</span></a>
       ${state.perms.includes('admin.access') ? `<a class="menu-item" href="/admin/"><span class="mi">${icon('settings', 20)}</span><span>Administrator dashboard</span><span class="chev">${icon('chevron', 18)}</span></a>` : ''}</div>
     <button class="btn btn-ghost btn-block" id="logout" style="margin-top:26px">${icon('logout', 16)} Log out</button>
-    <p class="muted tiny center" style="margin-top:18px">Member since ${fmt.date(u.created_at)}</p>`;
+    <p class="muted tiny center" style="margin-top:18px">Member since <span>${fmt.date(u.created_at)}</span></p>`;
   $('#install').onclick = () => showInstallSheet();
   api('GET', '/api/wallet').then((w) => { const el = $('#walBal'); if (el) el.textContent = eur(w.balance_cents); }).catch(() => {});
   pwa.on((m) => { const el = $('#instState'); if (el) el.textContent = m === 'installed' ? 'Installed' : ''; });

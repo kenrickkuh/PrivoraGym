@@ -30,7 +30,7 @@ r.post('/register', A.rateLimit('register', 10, 15 * 60e3), wrap(async (req, res
   const hash = A.hashPassword(b.password);
   const id = tx(() => {
     const now = Date.now();
-    const uid = insert('INSERT INTO users (email, password_hash, role, created_at, updated_at) VALUES (?,?,?,?,?)', email, hash, 'customer', now, now);
+    const uid = insert('INSERT INTO users (email, password_hash, role, lang, created_at, updated_at) VALUES (?,?,?,?,?,?)', email, hash, 'customer', b.lang === 'nl' ? 'nl' : 'en', now, now);
     insert('INSERT INTO customer_profiles (user_id, first_name, last_name, phone, marketing_opt_in) VALUES (?,?,?,?,?)', uid, first, last, phone || null, b.marketing ? 1 : 0);
     return uid;
   });

@@ -1,4 +1,6 @@
 // PRIVORA shared front-end core
+import { locale } from './i18n.js';
+export { t, lang, setLang } from './i18n.js';
 export const TZ = 'Europe/Brussels';
 
 // ---------- API ----------
@@ -26,7 +28,7 @@ export const eur = (c, opts = {}) => {
   return new Intl.NumberFormat('nl-BE', { style: 'currency', currency: 'EUR', minimumFractionDigits: opts.round && Number.isInteger(v) ? 0 : 2 }).format(v);
 };
 export const pct = (bp) => `${(bp / 100).toLocaleString('en', { maximumFractionDigits: 2 })}%`;
-const f = (o) => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, ...o });
+const f = (o) => new Intl.DateTimeFormat(locale, { timeZone: TZ, ...o });
 export const fmt = {
   time: (ts) => f({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(ts),
   day: (ts) => f({ weekday: 'long', day: 'numeric', month: 'long' }).format(ts),
@@ -73,6 +75,7 @@ const P = {
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   tag: '<path d="M3.5 12.5V4.5h8l9 9-8 8z"/><circle cx="8" cy="9" r="1.3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9z"/>',
   wallet: '<path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3"/><rect x="4" y="7.5" width="16" height="11.5" rx="2"/><path d="M20 11h-4a2 2 0 0 0 0 4h4"/><circle cx="16.5" cy="13" r=".6"/>',
   card: '<rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
