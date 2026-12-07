@@ -60,6 +60,15 @@ const DEFAULTS = {
     email_enabled: true,
     push_enabled: false,
   },
+  goals: {
+    // Owner's break-even and growth targets (financial plan). Hours are rented hours per day.
+    costs_base_cents: 250000,     // monthly costs without own salary
+    costs_salary_cents: 440000,   // monthly costs including own salary
+    target_hours_per_day: 6,      // goal: 6 rented hours a day = 100 % occupancy in the plan
+    ultimate_hours_per_day: 10,   // ultimate goal
+    open_days_per_month: 25,      // rental days per month used in the plan
+    open_days_per_week: 6,        // rental days per week (for the weekly average)
+  },
   business: {
     name: 'PRIVORA',
     legal_name: 'Privora BV',
@@ -159,6 +168,14 @@ function validate(key, v) {
       o.reminder_hours_before = int(o.reminder_hours_before, 1, 168, 'Reminder');
       o.email_enabled = !!o.email_enabled;
       o.push_enabled = !!o.push_enabled;
+      break;
+    case 'goals':
+      o.costs_base_cents = int(o.costs_base_cents, 0, 100000000, 'Monthly costs');
+      o.costs_salary_cents = int(o.costs_salary_cents, o.costs_base_cents, 100000000, 'Monthly costs including salary');
+      o.target_hours_per_day = int(o.target_hours_per_day, 1, 24, 'Goal (hours per day)');
+      o.ultimate_hours_per_day = int(o.ultimate_hours_per_day, o.target_hours_per_day, 24, 'Ultimate goal (hours per day)');
+      o.open_days_per_month = int(o.open_days_per_month, 1, 31, 'Rental days per month');
+      o.open_days_per_week = int(o.open_days_per_week, 1, 7, 'Rental days per week');
       break;
     case 'business':
       for (const k of Object.keys(d)) o[k] = String(o[k] ?? '').slice(0, 200);

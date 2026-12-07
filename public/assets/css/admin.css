@@ -51,3 +51,47 @@
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
 .hours-row { display: grid; grid-template-columns: 38px minmax(0,1fr) minmax(0,1fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
 .hours-row .input { height: 40px; padding: 0 8px; min-width: 0; font-size: 13px; }
+
+/* ---- Omzet & doelen ---- */
+.goals .goals-eyebrow { letter-spacing: .18em; text-transform: uppercase; }
+.goals-top { display: grid; grid-template-columns: minmax(240px, 1fr) 2fr; gap: 40px; align-items: center; margin-top: 8px; }
+.goals-big { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; }
+.goals-big .display { font-size: 56px; color: var(--gold-2); line-height: 1; }
+.goals-occ { margin-top: 10px; font-size: 15px; }
+.goals-occ b { color: var(--gold-2); font-weight: 500; }
+.goals-next { margin-top: 14px; padding: 10px 12px; border: 1px solid rgba(197,164,90,.3); border-radius: 10px; background: var(--gold-soft); font-size: 13px; }
+.goals-next b { color: var(--gold-2); font-weight: 500; }
+.goals-scale { position: relative; padding: 0 8px; }
+.goals-labels { position: relative; height: 44px; }
+.goals-labels .gl { position: absolute; bottom: 6px; transform: translateX(-50%); text-align: center; white-space: nowrap; font-size: 11px; color: #8a8a8a; line-height: 1.3; }
+.goals-labels .gl.gl-end { transform: translateX(-100%); text-align: right; }
+.goals-labels .gl b { display: block; color: #cfcfcf; font-weight: 500; font-size: 12.5px; }
+.goals-labels .gl.hit b, .goals-labels .gl.hit { color: var(--gold-2); }
+.goals-track { position: relative; height: 22px; border-radius: 11px; background: #1c1c1c; border: 1px solid #262626; }
+.goals-track .fill-done { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 11px; background: linear-gradient(90deg, #8f7438, var(--gold) 60%, var(--gold-2)); box-shadow: 0 0 18px rgba(197,164,90,.35); transition: width .8s var(--ease); }
+.goals-track .mk { position: absolute; top: -6px; bottom: -6px; width: 2px; margin-left: -1px; background: #4a4a4a; border-radius: 1px; }
+.goals-track .mk.hit { background: #f3e2b6; }
+.goals-track .mk-last { position: absolute; top: 100%; margin-top: 4px; width: 0; height: 0; margin-left: -5px; border: 5px solid transparent; border-bottom-color: #9a9a9a; transform: translateY(-2px); }
+.goals-axis { display: flex; justify-content: space-between; margin-top: 12px; font-size: 11px; color: #6e6e6e; }
+.goals-legend { display: flex; gap: 18px; margin-top: 10px; font-size: 11.5px; color: #8a8a8a; }
+.goals-legend i { display: inline-block; width: 12px; height: 8px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
+.goals-legend .lg-done { background: var(--gold); }
+.goals-legend .lg-last { width: 0; height: 0; border: 5px solid transparent; border-bottom-color: #9a9a9a; border-radius: 0; vertical-align: 2px; }
+.goal-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.goal-tile { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: #121212; }
+.goal-tile.ok { border-color: rgba(197,164,90,.45); background: linear-gradient(180deg, rgba(197,164,90,.08), #121212); }
+.goal-name { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: #bdbdbd; }
+.goal-tile.ok .goal-name { color: var(--gold-2); }
+.goal-need { margin: 10px 0; font-size: 13px; }
+.goal-need b { font-family: var(--display); font-size: 24px; font-weight: 400; color: #fff; }
+.goal-bar { height: 6px; border-radius: 3px; background: #222; overflow: hidden; margin: 8px 0 8px; }
+.goal-bar i { display: block; height: 100%; border-radius: 3px; background: var(--gold); }
+.goals-bottom { display: grid; grid-template-columns: 2fr minmax(240px, 1fr); gap: 28px; margin-top: 26px; align-items: start; }
+.goals-month { border-left: 1px solid var(--border); padding-left: 28px; }
+.goals-month .cov { margin-top: 14px; }
+.chart .bar.ghost { opacity: .55; }
+.chart .ref line { stroke: #555; stroke-dasharray: 4 4; stroke-width: 1; }
+.chart .ref text { fill: #9a9a9a; font-size: 11px; font-family: var(--sans); }
+.chart .ref.ref-target line, .chart .ref.ref-ultimate line { stroke: rgba(216,189,131,.6); }
+.chart .ref.ref-target text, .chart .ref.ref-ultimate text { fill: var(--gold-2); }
+@media (max-width: 1100px) { .goals-top, .goals-bottom { grid-template-columns: 1fr; } .goal-tiles { grid-template-columns: 1fr 1fr; } .goals-month { border-left: 0; padding-left: 0; } }

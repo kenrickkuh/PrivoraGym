@@ -53,6 +53,10 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Revenue reporting:** an open session counts once at its full price. When someone joins, the participants' shares are rebalanced inside the wallet, but those internal adjustments are netted out of revenue and are not listed as refunds. Only real refunds (cancellations, admin refunds) reduce revenue, on the date of the refund. Wallet top-ups are prepaid balance, not revenue. Admin → Finance shows revenue incl./excl. VAT, VAT per quarter and revenue per session.
 - **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked. Top-ups are recorded as prepaid balance (no VAT, not revenue); revenue and VAT are recorded on each booking paid from the wallet, and every booking has its own receipt. Have your accountant confirm this treatment for your situation.
 
+## Revenue goals (admin overview)
+
+The overview opens with **Omzet & doelen**: the revenue that actually came in this week and this month (incl. VAT, after discounts and refunds, open sessions once, plus paid corporate invoices) against four thresholds from the financial plan — costs without salary (€2.500/month), costs with salary (€4.400/month), goal (6 rented hours/day × hourly price × 25 rental days = €6.000/month) and ultimate goal (10 h/day = €10.000/month). Weekly thresholds = monthly ÷ rental days per month × rental days per week. All values are editable in Admin → Settings → Doelen & kosten.
+
 ## Languages
 
 The customer website and app are in English by default; customers can switch to Dutch (EN/NL toggle in the site header, on the login screens and under Profile → Language). The choice is stored in the browser and on the account, and emails are sent in the customer's language. The admin dashboard is always Dutch.

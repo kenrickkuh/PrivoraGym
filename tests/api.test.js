@@ -376,6 +376,14 @@ test('admin: overview, settings change applies to prices', async () => {
   let r = await admin('GET', '/api/admin/overview');
   assert.equal(r.status, 200);
   assert.ok(r.body.total_bookings > 0);
+  // goals from the financial plan, measured on revenue: €2.500/€4.400 per month, 6 h and 10 h/day × €40 × 25 days
+  const gl = r.body.goals;
+  assert.deepEqual(gl.milestones.map((m) => m.month_cents), [250000, 440000, 600000, 1000000]);
+  assert.deepEqual(gl.milestones.map((m) => m.week_cents), [60000, 105600, 144000, 240000]);
+  assert.equal(gl.milestones[0].hours_per_day, 2.5);
+  assert.equal(gl.weeks.length, 12);
+  assert.equal(gl.weeks[11].revenue_cents, gl.this_week.revenue_cents);
+  assert.equal((await admin('PUT', '/api/admin/settings/goals', { costs_salary_cents: 100 })).status, 400);
   r = await admin('PUT', '/api/admin/settings/pricing', { hourly_price_cents: 5000, vat_rate_bp: 2100 });
   assert.equal(r.status, 200);
   const cfg = (await admin('GET', '/api/public/config')).body;
