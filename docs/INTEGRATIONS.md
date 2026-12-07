@@ -13,9 +13,10 @@
 4. Restart the server. The admin overview then shows "Stripe (test)" or "Stripe (live)", and the test sandbox is switched off automatically.
 
 How it works:
-- The server creates a Checkout Session with the VAT-inclusive amount it calculated itself, and holds the place until the session expires (minimum 30 minutes).
-- A booking is confirmed only after a verified webhook, or after a server-side retrieval of the session when the customer is redirected back. The redirect URL alone is never trusted.
-- Shared-session rebalancing and cancellations issue partial refunds through `POST /v1/refunds`. Failed refunds are listed under Admin → Finance and can be retried.
+- Stripe is used only to **top up the PRIVORA wallet**. The server creates a Checkout Session for the amount, which expires after 30 minutes.
+- The wallet is credited only after a verified webhook, or after a server-side retrieval of the session when the customer is redirected back. The redirect URL alone is never trusted. A payment that arrives after the session expired is still credited.
+- Bookings are paid from the wallet balance, so they cost no card fee. Shared-session rebalancing and cancellations credit the wallet directly, with no Stripe refund.
+- Only when an admin chooses **Pay back to card** on a customer is a top-up refunded through `POST /v1/refunds`. Failed refunds are listed under Admin → Finance and can be retried.
 - Corporate invoices are generated and tracked in the admin dashboard. Collecting them through Stripe Invoicing, or bank transfer with "Mark paid", is a business choice.
 
 ## 2. Email (SMTP)
@@ -28,9 +29,10 @@ Templates already in place:
 - Password reset
 - Booking confirmation (with PIN)
 - Payment receipt (net / VAT / gross)
+- Wallet top-up
 - Reminder (24 h before by default)
 - Cancellation and refund
-- Shared-session price drop
+- Shared-session price drop (credited to the wallet)
 - Discount and loyalty code
 - Corporate invitation
 - Corporate invoice

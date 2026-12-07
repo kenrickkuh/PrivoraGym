@@ -113,6 +113,12 @@ function seedSample() {
   mk('shared', hourStart(addDays(today, 2), 19), [users[3]]);
   mk('private', hourStart(addDays(today, 2), 12), [users[5]], acc);
   mk('shared', hourStart(addDays(today, 3), 8), [users[0], users[2], users[3]]);
+  // Sample wallet balances (no real money): lets you try booking as a sample customer.
+  users.slice(0, 5).forEach((uid, i) => {
+    const amt = [8000, 4000, 12000, 2000, 6000][i];
+    insert(`INSERT INTO wallet_transactions (user_id, type, amount_cents, balance_after_cents, description, is_sample, created_at)
+      VALUES (?,?,?,?,?,1,?)`, uid, 'adjustment', amt, amt, 'Sample data — starting balance (no real money)', now - 3 * 864e5);
+  });
   console.log('[seed] Sample data created (flagged as sample).');
 }
 
@@ -125,6 +131,7 @@ function clearSample() {
     run(`DELETE FROM access_events WHERE credential_id IN (SELECT id FROM access_credentials WHERE reservation_id IN ${inList(resIds)})`);
     run(`DELETE FROM access_credentials WHERE reservation_id IN ${inList(resIds)} OR user_id IN ${inList(users)}`);
     run(`DELETE FROM discount_usages WHERE user_id IN ${inList(users)}`);
+    run(`DELETE FROM wallet_transactions WHERE is_sample=1 OR user_id IN ${inList(users)}`);
     run(`DELETE FROM refunds WHERE payment_id IN (SELECT id FROM payments WHERE user_id IN ${inList(users)} OR reservation_id IN ${inList(resIds)})`);
     run(`DELETE FROM payments WHERE user_id IN ${inList(users)} OR reservation_id IN ${inList(resIds)}`);
     run(`DELETE FROM notifications WHERE user_id IN ${inList(users)} OR reservation_id IN ${inList(resIds)}`);

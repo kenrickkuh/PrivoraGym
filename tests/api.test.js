@@ -82,31 +82,76 @@ test('registration, login, logout, password reset', async () => {
   assert.equal(r.status, 200);
 });
 
-test('private booking: price, VAT split, test-mode payment, access credential, double-booking prevention', async () => {
+async function topup(c, cents) {
+  const r = await c('POST', '/api/wallet/topup', { amount_cents: cents });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(r.body.payment.kind, 'wallet_topup');
+  const done = await c('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.payment.status, 'succeeded');
+  return done.body.wallet_balance_cents;
+}
+const balanceOf = async (c) => (await c('GET', '/api/wallet')).body.balance_cents;
+const stripeLikeRefunds = () => get("SELECT COUNT(*) n FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.provider != 'wallet'").n;
+
+test('wallet: top-up limits, insufficient balance, top-up is not revenue', async () => {
+  const u = await newCustomer('Wes', 'wes@example.com');
+  assert.equal(await balanceOf(u), 0);
+  let r = await u('POST', '/api/wallet/topup', { amount_cents: 500 });
+  assert.equal(r.status, 400, 'below the minimum top-up');
+  // booking without balance is refused and nothing is reserved
+  r = await u('POST', '/api/bookings', { start_at: at(11), type: 'private' });
+  assert.equal(r.status, 402);
+  assert.equal(r.body.code, 'insufficient_balance');
+  assert.equal(r.body.shortfall_cents, 4000);
+  assert.equal(booking.getAvailability(date, null).slots.find((s) => s.start_at === at(11)).status, 'available');
+  // declined top-up credits nothing
+  r = await u('POST', '/api/wallet/topup', { amount_cents: 2000 });
+  await u('POST', `/api/payments/${r.body.payment.reference}/test-complete`, { outcome: 'decline' });
+  assert.equal(await balanceOf(u), 0);
+  assert.equal(await topup(u, 2000), 2000);
+  // still short for a €40 slot
+  r = await u('POST', '/api/bookings', { start_at: at(11), type: 'private' });
+  assert.equal(r.status, 402); assert.equal(r.body.shortfall_cents, 2000);
+  // a paid top-up that arrives after its checkout expired is still credited
+  r = await u('POST', '/api/wallet/topup', { amount_cents: 2000 });
+  run('UPDATE payments SET expires_at=? WHERE reference=?', Date.now() - 1, r.body.payment.reference);
+  booking.expireHolds();
+  assert.equal(get('SELECT status FROM payments WHERE reference=?', r.body.payment.reference).status, 'expired');
+  await u('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
+  assert.equal(await balanceOf(u), 4000);
+  const w = (await u('GET', '/api/wallet')).body;
+  assert.equal(w.transactions.length, 2);
+  assert.ok(w.transactions.every((t) => t.type === 'topup'));
+});
+
+test('private booking: paid from wallet, VAT split, access credential, double-booking prevention, refund to wallet', async () => {
   const a = await newCustomer('Pia', 'pia@example.com');
   const b = await newCustomer('Bo', 'bo@example.com');
+  await topup(a, 5000);
+  await topup(b, 4000);
   let q = await a('POST', '/api/bookings/quote', { start_at: at(10), type: 'private' });
   assert.equal(q.body.quote.total_cents, 4000);
   assert.equal(q.body.quote.vat_cents, 694); // 40 / 1.21 = 33.06 net, 6.94 VAT
   assert.equal(q.body.quote.net_cents, 3306);
+  assert.equal(q.body.wallet_balance_cents, 5000);
 
   let r = await a('POST', '/api/bookings', { start_at: at(10), type: 'private' });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  assert.equal(r.body.confirmed, false);
-  assert.equal(r.body.payment.mode, 'test');
-  const ref = r.body.payment.reference;
-  // slot is held while paying -> nobody else can take it
-  r = await b('POST', '/api/bookings', { start_at: at(10), type: 'shared' });
-  assert.equal(r.status, 409);
-  // other user cannot pay someone else's payment
-  r = await b('POST', `/api/payments/${ref}/test-complete`, {});
-  assert.equal(r.status, 404);
-  r = await a('POST', `/api/payments/${ref}/test-complete`, {});
-  assert.equal(r.status, 200);
+  assert.equal(r.body.confirmed, true, 'wallet payments confirm instantly');
+  assert.equal(r.body.payment.provider, 'wallet');
   assert.equal(r.body.payment.status, 'succeeded');
-  const bk = r.body.booking;
+  assert.equal(r.body.payment.vat_cents, 694);
+  assert.equal(r.body.checkout_url, null);
+  assert.equal(await balanceOf(a), 1000);
+  const ref = r.body.payment.reference;
+  const bk = r.body.reservation;
   assert.equal(bk.status, 'confirmed');
   assert.match(bk.my.access.pin, /^\d{6}$/);
+  // slot taken -> nobody else can take it, and b is not charged
+  r = await b('POST', '/api/bookings', { start_at: at(10), type: 'shared' });
+  assert.equal(r.status, 409);
+  assert.equal(await balanceOf(b), 4000);
   // private sessions cannot be joined
   r = await b('POST', `/api/bookings/${bk.id}/join`, {});
   assert.equal(r.status, 404);
@@ -114,43 +159,41 @@ test('private booking: price, VAT split, test-mode payment, access credential, d
   let v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'test-device-key' }, body: JSON.stringify({ pin: bk.my.access.pin }) }).then((x) => x.json());
   assert.equal(v.result, 'denied');
   assert.equal(v.reason, 'not_yet_valid');
-  // move the reservation into "now" to check the window logic, then cancel and check revocation
   const now = Date.now();
   run('UPDATE access_credentials SET valid_from=?, valid_until=? WHERE reservation_id=?', now - 60000, now + 60000, bk.id);
   v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'test-device-key' }, body: JSON.stringify({ pin: bk.my.access.pin }) }).then((x) => x.json());
   assert.equal(v.result, 'granted');
   v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'wrong' }, body: JSON.stringify({ pin: bk.my.access.pin }) });
   assert.equal(v.status, 401);
-  // full refund (> 24h before start)
+  // full refund (> 24h before start) goes straight back to the wallet
   r = await a('POST', `/api/participants/${bk.my.participant_id}/cancel`, {});
   assert.equal(r.status, 200);
   assert.equal(r.body.booking.status, 'cancelled');
-  await new Promise((res) => setTimeout(res, 50));
   const pay = get('SELECT * FROM payments WHERE reference=?', ref);
   assert.equal(pay.refunded_cents, 4000);
   assert.equal(pay.status, 'refunded');
+  assert.equal(await balanceOf(a), 5000);
+  assert.equal(get("SELECT status FROM refunds WHERE payment_id=?", pay.id).status, 'succeeded');
   v = await fetch(base + '/api/access/verify', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Key': 'test-device-key' }, body: JSON.stringify({ pin: bk.my.access.pin }) }).then((x) => x.json());
   assert.equal(v.result, 'denied', 'cancelled credential no longer opens');
-  // slot is free again
   const av = booking.getAvailability(date, null).slots.find((s) => s.start_at === at(10));
   assert.equal(av.status, 'available');
 });
 
-test('shared booking: equal split with automatic refunds, discount, race for last space, auto-close when full', async () => {
+test('shared booking: equal split refunded to wallets, discount, race for last space, auto-close when full', async () => {
   const host = await newCustomer('Hana', 'hana@example.com');
   const p2 = await newCustomer('Ivo', 'ivo@example.com');
   const p3 = await newCustomer('Jan', 'jan@example.com');
   const p4 = await newCustomer('Kim', 'kim@example.com');
   const p5 = await newCustomer('Lea', 'lea@example.com');
+  for (const c of [host, p2, p3, p4, p5]) await topup(c, 4000);
+  const cardRefundsBefore = stripeLikeRefunds();
 
   let r = await host('POST', '/api/bookings', { start_at: at(18), type: 'shared' });
   assert.equal(r.status, 201);
   assert.equal(r.body.payment.amount_cents, 4000, 'host pays the full price up front');
+  assert.equal(await balanceOf(host), 0);
   const rid = r.body.reservation.id;
-  // cannot join while the host has not paid
-  r = await p2('POST', `/api/bookings/${rid}/join`, {});
-  assert.equal(r.status, 409);
-  await host('POST', `/api/payments/${r.body ? (await host('GET', '/api/bookings/' + rid)).body.booking.my.payments[0].reference : ''}/test-complete`, {});
 
   // 2nd participant: €20, with WELCOME10 -> €18
   let q = await p2('POST', '/api/bookings/quote', { reservation_id: rid, code: 'WELCOME10' });
@@ -159,21 +202,22 @@ test('shared booking: equal split with automatic refunds, discount, race for las
   assert.equal(q.body.quote.total_cents, 1800);
   r = await p2('POST', `/api/bookings/${rid}/join`, { code: 'WELCOME10' });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  await p2('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
-  await new Promise((res) => setTimeout(res, 50));
+  assert.equal(r.body.confirmed, true);
   let hostView = (await host('GET', `/api/bookings/${rid}`)).body.booking;
   assert.equal(hostView.my.paid_cents, 2000, 'host refunded €20 after the 2nd person joined');
+  assert.equal(await balanceOf(host), 2000, '...straight into the wallet');
   assert.equal(hostView.participants_count, 2);
 
   // 3rd: €13.33
   r = await p3('POST', `/api/bookings/${rid}/join`, {});
   assert.equal(r.body.payment.amount_cents, 1333);
-  await p3('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
   hostView = (await host('GET', `/api/bookings/${rid}`)).body.booking;
   assert.equal(hostView.my.paid_cents, 1334);
+  assert.equal(await balanceOf(host), 4000 - 1334);
   const ivo = (await p2('GET', `/api/bookings/${rid}`)).body.booking;
   assert.equal(ivo.my.share_cents, 1333);
   assert.equal(ivo.my.paid_cents, 1200, 'discounted participant pays share minus 10%');
+  assert.equal(await balanceOf(p2), 4000 - 1200);
 
   // race: two customers try to take the 4th (last) place at the same time
   const [x, y] = await Promise.all([
@@ -185,8 +229,7 @@ test('shared booking: equal split with automatic refunds, discount, race for las
   const winner = x.status === 201 ? x : y;
   const loser = x.status === 201 ? p5 : p4;
   assert.equal(winner.body.payment.amount_cents, 1000, '4th participant pays €10');
-  const winnerClient = x.status === 201 ? p4 : p5;
-  await winnerClient('POST', `/api/payments/${winner.body.payment.reference}/test-complete`, {});
+  assert.equal(await balanceOf(loser), 4000, 'the loser is not charged');
   r = await loser('POST', `/api/bookings/${rid}/join`, {});
   assert.equal(r.status, 409);
   assert.equal(r.body.code, 'session_full');
@@ -194,14 +237,18 @@ test('shared booking: equal split with automatic refunds, discount, race for las
   // totals: everybody pays €10 (minus discount), total collected = €40 - €1 discount
   const sum = get("SELECT SUM(paid_cents) s FROM reservation_participants WHERE reservation_id=? AND status='confirmed'", rid).s;
   assert.equal(sum, 3900);
+  // ledger agrees with participants: wallets were debited exactly what was paid net of refunds
+  const spent = get("SELECT -SUM(amount_cents) s FROM wallet_transactions WHERE reservation_id=?", rid).s;
+  assert.equal(spent, 3900);
+  assert.equal(stripeLikeRefunds(), cardRefundsBefore, 'no card refunds were needed');
   const slot = booking.getAvailability(date, null).slots.find((s) => s.start_at === at(18));
   assert.equal(slot.status, 'full');
-  // personal discount code of another user cannot be used
 });
 
 test('discount rules: personal codes, expiry, usage limit', async () => {
   const u = await newCustomer('Mia', 'mia@example.com');
   const other = await newCustomer('Noa', 'noa@example.com');
+  await topup(u, 4000);
   const uid = get("SELECT id FROM users WHERE email='mia@example.com'").id;
   run(`INSERT INTO discount_codes (code, kind, value, visibility, assigned_user_id, applies_to, max_uses, active, source, created_at) VALUES ('MIA50','percent',5000,'personal',?,'all',1,1,'manual',?)`, uid, Date.now());
   run(`INSERT INTO discount_codes (code, kind, value, visibility, applies_to, valid_until, active, source, created_at) VALUES ('OLD','fixed',500,'public','all',?,1,'manual',?)`, Date.now() - 1000, Date.now());
@@ -212,20 +259,45 @@ test('discount rules: personal codes, expiry, usage limit', async () => {
   r = await u('POST', '/api/bookings', { start_at: at(12), type: 'private', code: 'MIA50' });
   assert.equal(r.body.payment.amount_cents, 2000);
   assert.equal(r.body.payment.discount_cents, 2000);
-  await u('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
+  assert.equal(await balanceOf(u), 2000);
   r = await u('POST', '/api/bookings/quote', { start_at: at(13), type: 'private', code: 'MIA50' });
   assert.equal(r.body.code, 'discount_used_up');
+  // a failed (insufficient balance) booking does not consume a code
+  run(`INSERT INTO discount_codes (code, kind, value, visibility, assigned_user_id, applies_to, max_uses, active, source, created_at) VALUES ('MIA10','percent',1000,'personal',?,'all',1,1,'manual',?)`, uid, Date.now());
+  r = await u('POST', '/api/bookings', { start_at: at(13), type: 'private', code: 'MIA10' });
+  assert.equal(r.status, 402);
+  r = await u('POST', '/api/bookings/quote', { start_at: at(13), type: 'private', code: 'MIA10' });
+  assert.equal(r.status, 200);
 });
 
-test('abandoned checkout releases the slot; expired holds are cleaned up', async () => {
-  const u = await newCustomer('Oli', 'oli@example.com');
-  let r = await u('POST', '/api/bookings', { start_at: at(14), type: 'private' });
-  await u('POST', `/api/payments/${r.body.payment.reference}/abandon`, {});
-  assert.equal(booking.getAvailability(date, null).slots.find((s) => s.start_at === at(14)).status, 'available');
-  r = await u('POST', '/api/bookings', { start_at: at(15), type: 'private' });
-  run('UPDATE reservation_participants SET hold_expires_at=? WHERE reservation_id=?', Date.now() - 1, r.body.reservation.id);
-  booking.expireHolds();
-  assert.equal(booking.getAvailability(date, null).slots.find((s) => s.start_at === at(15)).status, 'available');
+test('admin: wallet adjustment, card cash-out, wallet booking for a customer', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const u = await newCustomer('Una', 'una@example.com');
+  const uid = get("SELECT id FROM users WHERE email='una@example.com'").id;
+  let r = await admin('POST', `/api/admin/customers/${uid}/wallet/adjust`, { amount: 15, note: '' });
+  assert.equal(r.status, 400, 'note required');
+  r = await admin('POST', `/api/admin/customers/${uid}/wallet/adjust`, { amount: 15, note: 'Cash received at the desk' });
+  assert.equal(r.body.balance_cents, 1500);
+  r = await admin('POST', `/api/admin/customers/${uid}/wallet/adjust`, { amount: -20, note: 'Too much' });
+  assert.equal(r.status, 402, 'cannot go below zero');
+  await topup(u, 3000);
+  r = await admin('POST', `/api/admin/customers/${uid}/wallet/cashout`, { amount: 40 });
+  assert.equal(r.status, 400, 'more than the card-refundable top-ups');
+  r = await admin('POST', `/api/admin/customers/${uid}/wallet/cashout`, { amount: 10 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.balance_cents, 3500);
+  assert.equal(get("SELECT reason FROM refunds ORDER BY id DESC LIMIT 1").reason, 'wallet_cashout');
+  r = await admin('POST', '/api/admin/bookings', { user_id: uid, start_at: at(17), type: 'private', payment: 'wallet' });
+  assert.equal(r.status, 402, 'admin wallet booking also needs enough balance');
+  await admin('POST', `/api/admin/customers/${uid}/wallet/adjust`, { amount: 5, note: 'Goodwill' });
+  r = await admin('POST', '/api/admin/bookings', { user_id: uid, start_at: at(17), type: 'private', payment: 'wallet' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(await balanceOf(u), 0);
+  // finance: top-ups are tracked separately and are not revenue
+  const fin = (await admin('GET', '/api/admin/finance?period=day')).body;
+  assert.ok(fin.wallet.topups_all.total >= 3000);
+  assert.ok(fin.wallet.outstanding_cents >= 0);
 });
 
 test('corporate: credits deducted, balance enforced, ELITE employee code', async () => {
@@ -277,11 +349,11 @@ test('roles: customers cannot reach admin API', async () => {
 
 test('loyalty: 3 bookings in a week issues a personal code', async () => {
   const u = await newCustomer('Tess', 'tess@example.com');
+  await topup(u, 12000);
   const d = util.addDays(date, 5);
   for (const h of [7, 8, 9]) {
     const r = await u('POST', '/api/bookings', { start_at: util.localToUtc(d, h * 60), type: 'private' });
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    await u('POST', `/api/payments/${r.body.payment.reference}/test-complete`, {});
   }
   await new Promise((res) => setTimeout(res, 100));
   const codes = (await u('GET', '/api/me/discounts')).body.discounts;

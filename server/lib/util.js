@@ -3,13 +3,14 @@ const crypto = require('crypto');
 const config = require('../config');
 
 class AppError extends Error {
-  constructor(status, message, code) {
+  constructor(status, message, code, details) {
     super(message);
     this.status = status;
     this.code = code || 'error';
+    this.details = details || null;
   }
 }
-const fail = (status, message, code) => { throw new AppError(status, message, code); };
+const fail = (status, message, code, details) => { throw new AppError(status, message, code, details); };
 
 // ---------------- Time (business timezone, default Europe/Brussels) ----------------
 const TZ = config.timezone;

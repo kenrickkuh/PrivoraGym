@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const config = require('../config');
 const { get, all, run, insert } = require('../db');
 const { vatSplit, reference } = require('./util');
+const wallet = require('./wallet');
 
 /**
  * Payment providers
@@ -10,6 +11,9 @@ const { vatSplit, reference } = require('./util');
  *  - test   : sandbox used ONLY when Stripe keys are absent and test payments are allowed (never in production
  *             by default). Every screen, email and record shows "TEST MODE — no money charged".
  *  - manual : admin-recorded offline payment (cash / bank transfer) — a real business action, not a simulation.
+ *  - wallet : a booking paid from the customer's prepaid PRIVORA wallet. Refunds of wallet payments are
+ *             credited straight back to the wallet (no card refund, no provider fee).
+ * Card payments (Stripe / test) are used only for wallet top-ups.
  */
 const provider = () => config.paymentProvider;
 
@@ -37,7 +41,7 @@ function flatten(obj, prefix = '', out = {}) {
   return out;
 }
 
-function createPaymentRecord({ userId, reservationId, participantId, amountCents, vatBp, discountCents, description, holdMinutes, providerOverride }) {
+function createPaymentRecord({ kind = 'booking', userId, reservationId, participantId, amountCents, vatBp, discountCents, description, holdMinutes, providerOverride }) {
   const { net, vat } = vatSplit(amountCents, vatBp);
   const prov = providerOverride || provider();
   if (prov === 'none') {
@@ -46,7 +50,7 @@ function createPaymentRecord({ userId, reservationId, participantId, amountCents
   }
   const id = insert(`INSERT INTO payments (reference, kind, user_id, reservation_id, participant_id, provider, mode, status, currency, amount_cents, vat_cents, net_cents, vat_rate_bp, discount_cents, description, created_at, expires_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    reference('PAY'), 'booking', userId, reservationId, participantId, prov,
+    reference(kind === 'wallet_topup' ? 'TOP' : 'PAY'), kind, userId, reservationId || null, participantId || null, prov,
     prov === 'manual' ? 'live' : config.paymentMode, 'pending', 'eur', amountCents, vat, net, vatBp, discountCents || 0, description,
     Date.now(), holdMinutes ? Date.now() + holdMinutes * 60000 : null);
   return get('SELECT * FROM payments WHERE id=?', id);
@@ -67,15 +71,14 @@ async function startCheckout(payment, user) {
     success_url: `${config.appUrl}/app/#/payment-return/${payment.reference}?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${config.appUrl}/app/#/payment-return/${payment.reference}?cancelled=1`,
     expires_at: Math.floor((payment.expires_at || Date.now() + 30 * 60000) / 1000),
-    metadata: { payment_reference: payment.reference, reservation_id: payment.reservation_id },
+    metadata: { payment_reference: payment.reference, kind: payment.kind },
     payment_intent_data: { metadata: { payment_reference: payment.reference } },
     line_items: [{
       quantity: 1,
       price_data: {
         currency: 'eur',
         unit_amount: payment.amount_cents,
-        tax_behavior: 'inclusive',
-        product_data: { name: payment.description || 'PRIVORA session' },
+        product_data: { name: payment.description || 'PRIVORA wallet top-up' },
       },
     }],
   });
@@ -112,6 +115,14 @@ function queueRefund(paymentId, amountCents, reason) {
   const { net, vat } = vatSplit(amt, p.vat_rate_bp);
   run('UPDATE payments SET refunded_cents = refunded_cents + ?, status = ? WHERE id=?',
     amt, p.refunded_cents + amt >= p.amount_cents ? 'refunded' : 'partially_refunded', p.id);
+  if (p.provider === 'wallet') {
+    // Wallet payment: credit the wallet immediately, inside the same transaction. No card refund needed.
+    const id = insert('INSERT INTO refunds (payment_id, amount_cents, vat_cents, net_cents, reason, status, provider_refund_id, created_at, processed_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      p.id, amt, vat, net, reason, 'succeeded', 'wallet', Date.now(), Date.now());
+    const label = { cancellation: 'Refund: cancellation', shared_rebalance: 'Refund: someone joined your open session', admin: 'Refund by Privora', late_payment: 'Refund' }[reason] || 'Refund';
+    wallet.post(p.user_id, 'refund', amt, { paymentId: p.id, reservationId: p.reservation_id, refundId: id, description: label });
+    return null; // nothing left to process with a provider
+  }
   return insert('INSERT INTO refunds (payment_id, amount_cents, vat_cents, net_cents, reason, status, created_at) VALUES (?,?,?,?,?,?,?)',
     p.id, amt, vat, net, reason, 'pending', Date.now());
 }
@@ -146,7 +157,7 @@ async function retryFailedRefunds() {
 function publicPayment(p) {
   if (!p) return null;
   return {
-    id: p.id, reference: p.reference, status: p.status, provider: p.provider, mode: p.mode,
+    id: p.id, reference: p.reference, kind: p.kind, status: p.status, provider: p.provider, mode: p.mode,
     amount_cents: p.amount_cents, vat_cents: p.vat_cents, net_cents: p.net_cents, vat_rate_bp: p.vat_rate_bp,
     discount_cents: p.discount_cents, refunded_cents: p.refunded_cents, description: p.description,
     created_at: p.created_at, paid_at: p.paid_at, expires_at: p.expires_at, reservation_id: p.reservation_id,

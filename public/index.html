@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PRIVORA — Your space. Your session. Your performance.</title>
-  <meta name="description" content="PRIVORA is a private, self-service fitness club. Reserve the entire gym for yourself, or open a session and share the cost. Book online, pay securely, enter with your digital key.">
+  <meta name="description" content="PRIVORA is a private, self-service fitness club. Reserve the entire gym for yourself, or open a session and share the cost. Book online, pay from your wallet, enter with your digital key.">
   <link rel="canonical" href="https://www.privora.be/">
   <meta property="og:title" content="PRIVORA — Private Fitness Club">
   <meta property="og:description" content="Your space. Your session. Your performance.">
@@ -45,7 +45,7 @@
   <main>
     <!-- HERO -->
     <section class="hero">
-      <div class="hero-media" style="background-image:url('https://images.unsplash.com/photo-1534438327276-14e5300c3a48?auto=format&fit=crop&w=2200&q=80')"></div>
+      <div class="hero-media" aria-hidden="true"></div>
       <div class="hero-shade"></div>
       <div class="container hero-inner">
         <div class="eyebrow fade-in">Private fitness club · Antwerp</div>
@@ -73,22 +73,16 @@
         </div>
         <div class="reveal about-copy">
           <p>Privora is a self-service private fitness facility. Instead of paying a monthly fee for a crowded floor, you reserve the entire gym for a specific hour — the way you would book a suite.</p>
-          <p class="muted">Everything is automated: you book online, pay securely and receive a personal digital key that works only during your session. Premium equipment, absolute privacy, and the freedom to train exactly how you want.</p>
+          <p class="muted">Everything is automated: you book online, pay from your prepaid wallet and receive a personal digital key that works only during your session. Premium equipment, absolute privacy, and the freedom to train exactly how you want.</p>
           <div class="about-points">
             <div><span class="gold">—</span> Commercial-grade strength &amp; conditioning</div>
-            <div><span class="gold">—</span> Private changing room &amp; shower</div>
+            <div><span class="gold">—</span> Book, pay and enter fully digitally</div>
             <div><span class="gold">—</span> Your music, your pace, your rules</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- GALLERY STRIP -->
-    <section class="gallery reveal" aria-label="The space">
-      <div class="g g1" style="background-image:url('https://images.unsplash.com/photo-1540497077202-7c8a3999166f?auto=format&fit=crop&w=1400&q=80')"><span>Strength floor</span></div>
-      <div class="g g2" style="background-image:url('https://images.unsplash.com/photo-1593079831268-3381b0db4a77?auto=format&fit=crop&w=1000&q=80')"><span>Free weights</span></div>
-      <div class="g g3" style="background-image:url('https://images.unsplash.com/photo-1571902943202-507ec2618e8f?auto=format&fit=crop&w=1000&q=80')"><span>Conditioning</span></div>
-    </section>
 
     <!-- HOW IT WORKS -->
     <section class="section" id="how">
@@ -100,7 +94,7 @@
         <div class="steps">
           <div class="step reveal"><div class="step-n">01</div><h3 class="h4">Choose your hour</h3><p class="muted">Pick a date and an available time slot in the app. Live availability, no double bookings.</p></div>
           <div class="step reveal"><div class="step-n">02</div><h3 class="h4">Private or open</h3><p class="muted">Reserve the gym exclusively, or open your session to others and split the cost.</p></div>
-          <div class="step reveal"><div class="step-n">03</div><h3 class="h4">Pay securely</h3><p class="muted">Pay online by card or Bancontact. Discount codes and company credits apply instantly.</p></div>
+          <div class="step reveal"><div class="step-n">03</div><h3 class="h4">Pay from your wallet</h3><p class="muted">Top up your Privora wallet once by card or Bancontact, then every booking is paid instantly from your balance. Refunds go straight back to your wallet.</p></div>
           <div class="step reveal"><div class="step-n">04</div><h3 class="h4">Enter with your key</h3><p class="muted">Your personal QR code and PIN activate shortly before your session and expire after.</p></div>
         </div>
       </div>
@@ -124,7 +118,7 @@
           <article class="card train-card reveal">
             <div class="row between"><span class="badge">Open training</span><span class="monogram">O</span></div>
             <h3 class="h3" style="margin-top:28px">Open your session.<br>Share the cost.</h3>
-            <p class="muted">Create an open session, or join one. The price is divided equally between everyone who joins — and you are refunded the difference automatically.</p>
+            <p class="muted">Create an open session, or join one. The price is divided equally between everyone who joins — and the difference goes straight back to your wallet.</p>
             <div class="split" id="split">
               <div class="split-controls" role="radiogroup" aria-label="Participants"></div>
               <div class="split-result"><span class="display" id="splitPrice">€20</span><span class="muted" id="splitLabel">per person with 2 participants</span></div>
@@ -152,6 +146,7 @@
           <ul class="ticks">
             <li>Private: the entire gym for you</li>
             <li>Open: shared equally, as low as <b class="gold" data-min-share>€10</b> per person</li>
+            <li>Prepaid wallet: book in one tap, refunds back instantly</li>
             <li>Free cancellation up to <span data-cancel-hours>24</span> hours before</li>
             <li>Loyalty reward after <span data-loyalty>3 sessions in 7 days</span></li>
           </ul>

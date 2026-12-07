@@ -25,7 +25,7 @@ function renderTabs(path) {
     const active = p === '/' ? path === '/'
       : p === '/book' ? path === '/book'
         : p === '/bookings' ? path.startsWith('/booking')
-          : path.startsWith('/profile') || path.startsWith('/company');
+          : path.startsWith('/profile') || path.startsWith('/company') || path.startsWith('/wallet');
     return `<a class="tab ${active ? 'active' : ''}" href="#${p}" aria-current="${active ? 'page' : 'false'}">${icon(ic, 22)}<span>${label}</span></a>`;
   }).join('');
 }
@@ -219,6 +219,9 @@ const homePage = requireLogin(async () => {
         <div class="row" style="margin-top:22px;gap:10px"><span class="btn btn-outline btn-sm">${icon('qr', 16)} Access pass</span>${next.my?.status === 'pending' ? '<span class="btn btn-gold btn-sm">Complete payment</span>' : ''}</div>
       </a>` : `<div class="card fade-in center" style="padding:34px 22px"><div class="muted">No upcoming sessions.</div><div class="display" style="font-size:30px;margin-top:6px">The gym is waiting.</div></div>`}
     <a href="#/book" class="btn btn-gold btn-lg btn-block cta-book">${icon('calendar', 18)} Book a session</a>
+    <a class="card card-link wallet-card fade-in" href="#/wallet"><div class="row" style="gap:16px"><span class="ico">${icon('wallet', 22)}</span>
+      <div class="grow"><div class="tiny muted eyebrow" style="color:var(--muted)">Wallet</div><div class="display" style="font-size:34px;line-height:1.1">${eur(d.wallet.balance_cents)}</div></div>
+      <span class="btn btn-outline btn-sm">Top up</span></div></a>
 
     ${d.quick_slots.length ? `<div class="section-title"><h2>Available soon</h2><a href="#/book" class="small gold">Calendar</a></div>
       <div class="hscroll">${d.quick_slots.map((s) => `<button class="quick-slot" data-quick="${s.date}|${s.start_at}">
@@ -291,6 +294,7 @@ const bookPage = requireLogin(async (_, q) => {
     $('#rs').onclick = (e) => busy(e.target, async () => { await api('POST', '/api/auth/resend-verification'); toast('Link sent'); });
     return;
   }
+  if (q.join) { history.replaceState(null, '', '#/book?mode=open'); bookState.mode = 'open'; await renderOpenList(); return openJoinSheet(Number(q.join)); }
   if (bookState.mode === 'open') return renderOpenList();
   const range = await api('GET', `/api/availability/range?from=${todayStr()}&days=${days}`);
   bookState.range = range.days;
@@ -377,8 +381,39 @@ function policyLine() {
   return `Free cancellation up to ${c.full_refund_hours} h before · ${c.partial_refund_percent}% refund up to ${c.partial_refund_hours} h before.`;
 }
 function paymentNote() {
-  if (state.cfg?.payments.provider === 'test') return `<div class="notice notice-test">${icon('info', 18)}<div><b>Test mode.</b> Stripe is not connected yet, so payments run in a sandbox. No real money is charged.</div></div>`;
-  return `<div class="muted tiny center">${icon('lock', 12)} Secure payment by Stripe — card, Apple Pay, Google Pay, Bancontact.</div>`;
+  return '<div id="walletBox"></div>';
+}
+/** Shows the wallet balance under the price and sets the confirm button: pay from wallet, or top up first. */
+function walletPanel(el, q, balance, label, resume) {
+  const box = $('#walletBox', el); const btn = $('#confirm', el);
+  delete btn.dataset.topup;
+  if (!box || q.corporate || q.total_cents === 0) { if (box) box.innerHTML = ''; return; }
+  const short = Math.max(0, q.total_cents - balance);
+  box.innerHTML = `<div class="wallet-line ${short ? 'short' : ''}">${icon('wallet', 18)}<div class="grow"><div class="small">Wallet balance</div>
+    <div class="muted tiny">${short ? `${eur(short)} short for this booking` : `After booking: ${eur(balance - q.total_cents)}`}</div></div><b class="num">${eur(balance)}</b></div>`;
+  if (short) {
+    const w = state.cfg?.wallet || {};
+    const amount = Math.max(short, w.min_topup_cents || 0);
+    btn.disabled = false;
+    btn.textContent = `Top up ${eur(amount)} to book`;
+    btn.dataset.topup = String(amount);
+    btn.dataset.resume = resume;
+  } else {
+    btn.textContent = `${label} ${eur(q.total_cents)} from wallet`;
+  }
+}
+/** Starts a wallet top-up (Stripe Checkout or the labelled test sandbox) and remembers where to come back to. */
+async function startTopup(amountCents, resume) {
+  if (resume) sessionStorage.setItem('privora_after_topup', resume); else sessionStorage.removeItem('privora_after_topup');
+  const r = await api('POST', '/api/wallet/topup', { amount_cents: amountCents });
+  if (r.checkout_url.startsWith('http')) { location.href = r.checkout_url; return; }
+  location.hash = r.checkout_url.replace(/^\/app\/#/, '');
+}
+function afterTopup(balance) {
+  const next = sessionStorage.getItem('privora_after_topup');
+  sessionStorage.removeItem('privora_after_topup');
+  toast(`Wallet topped up · balance ${eur(balance)}`);
+  go(next || '/wallet');
 }
 
 async function openCreateSheet(slot) {
@@ -391,7 +426,7 @@ async function openCreateSheet(slot) {
       <button class="type-opt active" data-type="private"><div class="row" style="gap:14px"><span class="ico">${icon('solo', 20)}</span><div class="grow"><div class="h4">Private training</div><div class="muted small">The entire gym, exclusively yours.</div></div><div class="radio"></div></div></button>
       <button class="type-opt" data-type="shared"><div class="row" style="gap:14px"><span class="ico">${icon('users', 20)}</span><div class="grow"><div class="h4">Open training</div><div class="muted small">Others can join; the price is split equally.</div></div><div class="radio"></div></div>
         <div id="splitInfo" class="hidden"><div class="split-table">${Array.from({ length: max }, (_, i) => `<div class="${i === 0 ? 'hl' : ''}">${i + 1} ${i ? 'people' : 'person'}<b>${eur(Math.floor(slot.price_cents / (i + 1)))}</b></div>`).join('')}</div>
-        <p class="muted tiny" style="margin:10px 0 0">You pay ${eur(slot.price_cents)} now. Each time someone joins, your share drops and the difference is refunded automatically.</p></div></button>
+        <p class="muted tiny" style="margin:10px 0 0">You pay ${eur(slot.price_cents)} now. Each time someone joins, your share drops and the difference goes straight back to your wallet.</p></div></button>
     </div>
     ${membership ? `<label class="row card card-flat" style="padding:14px 16px;gap:14px;cursor:pointer" id="corpRow"><span class="grow"><span class="h4" style="display:block">Use company hours</span><span class="muted small" id="corpInfo">${esc(membership.company)}</span></span><span class="switch"><input type="checkbox" id="useCorp"><i></i></span></label>` : ''}
     <div id="codeBox"><div class="input-group"><input class="input" id="code" placeholder="Discount code" autocomplete="off" style="text-transform:uppercase"><button class="btn btn-ghost" id="applyCode">Apply</button></div><div class="form-error" id="codeErr" style="margin-top:6px"></div></div>
@@ -404,7 +439,8 @@ async function openCreateSheet(slot) {
       const refresh = async () => {
         $('#codeErr', el).textContent = '';
         try {
-          st.quote = (await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.use_corporate ? '' : st.code, use_corporate: st.use_corporate })).quote;
+          const qr = await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.use_corporate ? '' : st.code, use_corporate: st.use_corporate });
+          st.quote = qr.quote; st.balance = qr.wallet_balance_cents;
         } catch (err) {
           if (err.code && err.code.startsWith('discount')) { $('#codeErr', el).textContent = err.message; st.code = ''; return refresh(); }
           $('#price', el).innerHTML = `<div class="form-error">${esc(err.message)}</div>`; $('#confirm', el).disabled = true; return;
@@ -415,6 +451,7 @@ async function openCreateSheet(slot) {
         const btn = $('#confirm', el);
         btn.disabled = q.corporate ? !q.corporate.sufficient : false;
         btn.textContent = q.corporate ? (q.corporate.sufficient ? 'Confirm with company hours' : 'Not enough company hours this week') : q.total_cents === 0 ? 'Confirm booking' : `Confirm & pay ${eur(q.total_cents)}`;
+        walletPanel(el, q, st.balance, 'Pay', `/book?date=${fmtDate(slot.start_at)}&slot=${slot.start_at}`);
       };
       el.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => {
         st.type = b.dataset.type;
@@ -429,12 +466,14 @@ async function openCreateSheet(slot) {
       $('#applyCode', el).onclick = () => { st.code = $('#code', el).value.trim(); refresh(); };
       $('#code', el).onkeydown = (e) => { if (e.key === 'Enter') { st.code = e.target.value.trim(); refresh(); } };
       $('#confirm', el).onclick = (e) => busy(e.target, async () => {
+        if (e.target.dataset.topup) { try { await startTopup(Number(e.target.dataset.topup), e.target.dataset.resume); close(); } catch (err) { toastErr(err); } return; }
         try {
           const r = await api('POST', '/api/bookings', { start_at: slot.start_at, type: st.type, code: st.use_corporate ? '' : st.code, use_corporate: st.use_corporate });
           close(); afterBooking(r);
         } catch (err) {
           toastErr(err);
           if (err.code === 'slot_taken') { close(); selectDate(bookState.date); }
+          if (err.code === 'insufficient_balance') refresh();
         }
       });
       refresh();
@@ -448,14 +487,15 @@ async function openJoinSheet(reservationId) {
   sheet(`<div class="stack" style="--gap:18px"><div id="jhead"><div class="skeleton" style="height:70px"></div></div>
     <div class="input-group"><input class="input" id="code" placeholder="Discount code" style="text-transform:uppercase"><button class="btn btn-ghost" id="applyCode">Apply</button></div><div class="form-error" id="codeErr"></div>
     <div class="card card-flat" id="price" style="padding:16px 18px"><div class="skeleton" style="height:120px"></div></div>
-    <div class="muted tiny">${policyLine()} If more people join after you, your share drops and you are refunded the difference.</div>
+    <div class="muted tiny">${policyLine()} If more people join after you, your share drops and the difference goes back to your wallet.</div>
     ${paymentNote()}
     <button class="btn btn-gold btn-lg btn-block" id="confirm" disabled>Join session</button></div>`, {
     onMount: (el, close) => {
       const refresh = async () => {
         $('#codeErr', el).textContent = '';
         let q;
-        try { q = (await api('POST', '/api/bookings/quote', { reservation_id: reservationId, code: st.code })).quote; }
+        let bal = 0;
+        try { const qr = await api('POST', '/api/bookings/quote', { reservation_id: reservationId, code: st.code }); q = qr.quote; bal = qr.wallet_balance_cents; }
         catch (err) { if (err.code?.startsWith('discount')) { $('#codeErr', el).textContent = err.message; st.code = ''; return refresh(); } $('#price', el).innerHTML = `<div class="form-error">${esc(err.message)}</div>`; return; }
         const slots = await api('GET', `/api/open-sessions`);
         const s = slots.sessions.find((x) => x.reservation_id === reservationId);
@@ -463,12 +503,14 @@ async function openJoinSheet(reservationId) {
           <div class="muted">${s.time} – ${fmt.time(s.end_at)} · ${s.participants} of ${s.capacity} joined ${capacityDots(s.participants, s.capacity)}</div>
           <div class="split-table" style="grid-template-columns:repeat(${s.capacity},1fr)">${Array.from({ length: s.capacity }, (_, i) => `<div class="${i + 1 === q.participants_after ? 'hl' : ''}">${i + 1}<b>${eur(Math.floor(s.price_cents / (i + 1)))}</b></div>`).join('')}</div>` : '<h3 class="h3">Open session</h3>';
         $('#price', el).innerHTML = priceRows(q);
-        const b = $('#confirm', el); b.disabled = false; b.textContent = `Join & pay ${eur(q.total_cents)}`;
+        const b = $('#confirm', el); b.disabled = false; b.textContent = q.total_cents ? `Join & pay ${eur(q.total_cents)}` : 'Join session';
+        walletPanel(el, q, bal, 'Join · pay', `/book?join=${reservationId}`);
       };
       $('#applyCode', el).onclick = () => { st.code = $('#code', el).value.trim(); refresh(); };
       $('#confirm', el).onclick = (e) => busy(e.target, async () => {
+        if (e.target.dataset.topup) { try { await startTopup(Number(e.target.dataset.topup), e.target.dataset.resume); close(); } catch (err) { toastErr(err); } return; }
         try { const r = await api('POST', `/api/bookings/${reservationId}/join`, { code: st.code }); close(); afterBooking(r); }
-        catch (err) { toastErr(err); if (['session_full', 'join_closed'].includes(err.code)) close(); }
+        catch (err) { toastErr(err); if (['session_full', 'join_closed'].includes(err.code)) close(); if (err.code === 'insufficient_balance') refresh(); }
       });
       refresh();
     },
@@ -487,30 +529,39 @@ const payPage = requireLogin(async ({ ref }) => {
   loading();
   const r = await api('GET', `/api/payments/${ref}`);
   const p = r.payment; const b = r.booking;
-  if (p.status === 'succeeded') return go(`/confirmed/${b.id}`);
+  const isTopup = p.kind === 'wallet_topup';
+  if (p.status === 'succeeded') return isTopup ? go('/wallet') : go(`/confirmed/${b.id}`);
+  if (isTopup && p.status !== 'pending') {
+    view.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div><div class="h3" style="color:#fff">This top-up is ${esc(p.status)}.</div><p>No money was added to your wallet.</p><a href="#/wallet" class="btn btn-gold">Back to wallet</a></div>`;
+    return;
+  }
   if (p.status !== 'pending') {
     view.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div><div class="h3" style="color:#fff">This payment is ${esc(p.status)}.</div><p>The reserved place was released.</p><a href="#/book" class="btn btn-gold">Choose a new time</a></div>`;
     return;
   }
   const isTest = p.provider === 'test';
   view.innerHTML = `<div class="checkout stack fade-in" style="--gap:16px">
-    ${isTest ? `<div class="notice notice-test">${icon('info', 18)}<div><b>TEST MODE — no real money is charged.</b><br>Stripe is not connected yet. This sandbox lets you complete the full booking flow; once Stripe keys are configured, this screen is replaced by secure Stripe Checkout.</div></div>` : ''}
+    ${isTest ? `<div class="notice notice-test">${icon('info', 18)}<div><b>TEST MODE — no real money is charged.</b><br>Stripe is not connected yet. This sandbox lets you try the full flow with test credit; once Stripe keys are configured, this screen is replaced by secure Stripe Checkout.</div></div>` : ''}
     <div class="card">
       <div class="row between"><div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>${isTest ? '<span class="badge badge-test">Test payment</span>' : '<span class="badge">Stripe</span>'}</div>
       <div class="display" style="font-size:54px;margin:20px 0 4px">${eur(p.amount_cents)}</div>
       <div class="muted small">${esc(p.description)}</div><hr class="hr">
+      ${isTopup ? `<div class="kv"><span>Current wallet balance</span><span>${eur(r.wallet_balance_cents)}</span></div>
+      <div class="kv total"><span>Balance after top-up</span><span>${eur(r.wallet_balance_cents + p.amount_cents)}</span></div>
+      <div class="kv small"><span>Reference</span><span>${esc(p.reference)}</span></div>
+      <p class="muted tiny" style="margin:10px 0 0">Wallet credit is prepaid balance. VAT is shown on the receipt of each booking you pay with it.</p>` : `
       ${b.my.share_cents !== p.amount_cents ? `<div class="kv"><span>Price</span><span>${eur(b.my.share_cents)}</span></div>` : ''}
       ${p.discount_cents ? `<div class="kv"><span>Discount ${esc(b.my.discount_code || '')}</span><span class="gold">−${eur(p.discount_cents)}</span></div>` : ''}
       <div class="kv"><span>Excl. VAT</span><span>${eur(p.net_cents)}</span></div>
       <div class="kv"><span>VAT ${pct(p.vat_rate_bp)}</span><span>${eur(p.vat_cents)}</span></div>
       <div class="kv total"><span>Total incl. VAT</span><span>${eur(p.amount_cents)}</span></div>
-      <div class="kv small"><span>Reference</span><span>${esc(p.reference)}</span></div>
+      <div class="kv small"><span>Reference</span><span>${esc(p.reference)}</span></div>`}
     </div>
-    <div class="muted small center">Your place is held for <b class="gold countdown" id="cd"></b></div>
+    <div class="muted small center">${isTopup ? 'This checkout expires in' : 'Your place is held for'} <b class="gold countdown" id="cd"></b></div>
     ${isTest ? `<button class="btn btn-gold btn-lg btn-block" id="pay">${icon('lock', 16)} Pay ${eur(p.amount_cents)} — test mode</button>
       <button class="btn btn-text small" id="decline" style="justify-self:center">Simulate a declined payment</button>`
     : `<a class="btn btn-gold btn-lg btn-block" href="${esc(p.checkout_url)}">${icon('lock', 16)} Continue to secure payment</a>`}
-    <button class="btn btn-ghost btn-block" id="cancel">Cancel and release this time</button></div>`;
+    <button class="btn btn-ghost btn-block" id="cancel">${isTopup ? 'Cancel top-up' : 'Cancel and release this time'}</button></div>`;
   clearInterval(countdownTimer);
   const tick = () => {
     const ms = p.expires_at - Date.now();
@@ -520,28 +571,34 @@ const payPage = requireLogin(async ({ ref }) => {
   };
   tick(); countdownTimer = setInterval(tick, 1000);
   $('#pay') && ($('#pay').onclick = (e) => busy(e.target, async () => {
-    try { await api('POST', `/api/payments/${ref}/test-complete`, {}); go(`/confirmed/${b.id}`); } catch (err) { toastErr(err); }
+    try { const x = await api('POST', `/api/payments/${ref}/test-complete`, {}); if (isTopup) afterTopup(x.wallet_balance_cents); else go(`/confirmed/${b.id}`); } catch (err) { toastErr(err); }
   }));
   $('#decline') && ($('#decline').onclick = (e) => busy(e.target, async () => {
-    await api('POST', `/api/payments/${ref}/test-complete`, { outcome: 'decline' }); toast('Payment declined (test). The time slot was released.', 'err'); go('/book');
+    await api('POST', `/api/payments/${ref}/test-complete`, { outcome: 'decline' });
+    if (isTopup) { toast('Payment declined (test). Nothing was added to your wallet.', 'err'); go('/wallet'); return; }
+    toast('Payment declined (test). The time slot was released.', 'err'); go('/book');
   }));
-  $('#cancel').onclick = (e) => busy(e.target, async () => { await api('POST', `/api/payments/${ref}/abandon`, {}); toast('Booking cancelled — the time slot was released.'); go('/book'); });
+  $('#cancel').onclick = (e) => busy(e.target, async () => {
+    await api('POST', `/api/payments/${ref}/abandon`, {});
+    if (isTopup) { sessionStorage.removeItem('privora_after_topup'); toast('Top-up cancelled'); go('/wallet'); return; }
+    toast('Booking cancelled — the time slot was released.'); go('/book');
+  });
 });
 
 const paymentReturnPage = requireLogin(async ({ ref }, q) => {
   chrome({ title: 'Payment', tabs: false });
   if (q.cancelled) {
     await api('POST', `/api/payments/${ref}/abandon`, {}).catch(() => {});
-    view.innerHTML = `<div class="empty"><div class="ico">${icon('close', 22)}</div><div class="h3" style="color:#fff">Payment cancelled</div><p>No payment was taken and the time slot was released.</p><a class="btn btn-gold" href="#/book">Back to booking</a></div>`;
+    view.innerHTML = `<div class="empty"><div class="ico">${icon('close', 22)}</div><div class="h3" style="color:#fff">Payment cancelled</div><p>No payment was taken.</p><a class="btn btn-gold" href="#/wallet">Back to wallet</a></div>`;
     return;
   }
   view.innerHTML = `<div class="center"><div class="success-mark">${icon('lock', 34, 1.2)}</div><div class="h3">Confirming your payment…</div><p class="muted">This takes a few seconds.</p></div>`;
   for (let i = 0; i < 12; i++) {
     const r = await api('POST', `/api/payments/${ref}/verify`, {}).catch(() => null);
-    if (r && r.payment.status === 'succeeded') return go(`/confirmed/${r.booking.id}`);
+    if (r && r.payment.status === 'succeeded') return r.payment.kind === 'wallet_topup' ? afterTopup(r.wallet_balance_cents) : go(`/confirmed/${r.booking.id}`);
     await new Promise((res) => setTimeout(res, 1500));
   }
-  view.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div><div class="h3" style="color:#fff">Still processing</div><p>We haven't received confirmation from the payment provider yet. Your booking will update automatically — check My Bookings in a moment.</p><a class="btn btn-gold" href="#/bookings">My bookings</a></div>`;
+  view.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div><div class="h3" style="color:#fff">Still processing</div><p>We haven't received confirmation from the payment provider yet. Your wallet will update automatically as soon as it arrives.</p><a class="btn btn-gold" href="#/wallet">Go to wallet</a></div>`;
 });
 
 const confirmedPage = requireLogin(async ({ id }) => {
@@ -626,8 +683,8 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
       <div class="kv"><span>${b.type === 'shared' ? 'Your current share' : 'Session price'}</span><span>${eur(my.share_cents)}</span></div>
       ${my.discount_cents ? `<div class="kv"><span>Discount ${esc(my.discount_code || '')}</span><span class="gold">−${eur(my.discount_cents)}</span></div>` : ''}
       <div class="kv total"><span>Net paid</span><span>${eur(my.paid_cents)}</span></div>`}
-      ${my.payments.filter((p) => p.status !== 'expired').map((p) => `<div class="kv small"><span>${esc(p.reference)} · ${p.mode === 'test' ? '<span class="badge badge-test" style="height:18px">test</span>' : ''} ${esc(p.status)}</span><span>${eur(p.amount_cents)} <span class="muted">(VAT ${eur(p.vat_cents)})</span></span></div>`).join('')}
-      ${my.refunds.map((f) => `<div class="kv small"><span>Refund · ${f.reason === 'shared_rebalance' ? 'someone joined' : esc(f.reason)} · ${esc(f.status)}</span><span class="gold">+${eur(f.amount_cents)}</span></div>`).join('')}
+      ${my.payments.filter((p) => p.status !== 'expired').map((p) => `<div class="kv small"><span>${esc(p.reference)} · ${p.provider === 'wallet' ? 'wallet' : esc(p.provider)} ${p.mode === 'test' ? '<span class="badge badge-test" style="height:18px">test</span>' : ''}</span><span>${eur(p.amount_cents)} <span class="muted">(VAT ${eur(p.vat_cents)})</span></span></div>`).join('')}
+      ${my.refunds.map((f) => `<div class="kv small"><span>Refund · ${f.reason === 'shared_rebalance' ? 'someone joined' : esc(f.reason)} · to wallet</span><span class="gold">+${eur(f.amount_cents)}</span></div>`).join('')}
     </div>` : ''}
 
     <div class="stack" style="--gap:10px;margin-top:24px">
@@ -646,7 +703,7 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
     const c = my.cancellation;
     const body = my.corporate_minutes
       ? (c.corporate_minutes_restored ? `${hrs(c.corporate_minutes_restored)} will be returned to your company balance.` : `It is less than ${c.policy.corporate_restore_hours} hours before the session — company hours will not be restored.`)
-      : `You will be refunded <b class="gold">${eur(c.refund_cents)}</b> (${c.refund_percent}% of ${eur(c.paid_cents)}) to your original payment method.<br><span class="tiny">${policyLine()}</span>`;
+      : `You will be refunded <b class="gold">${eur(c.refund_cents)}</b> (${c.refund_percent}% of ${eur(c.paid_cents)}) straight to your PRIVORA wallet.<br><span class="tiny">${policyLine()}</span>`;
     if (!(await confirmSheet({ title: 'Cancel this booking?', body: `${body}<br><br>Your access pass will be invalidated immediately.`, confirm: 'Cancel booking', danger: true }))) return;
     try { await api('POST', `/api/participants/${my.participant_id}/cancel`, {}); toast('Booking cancelled'); bookingDetailPage({ id }); } catch (err) { toastErr(err); }
   });
@@ -662,7 +719,7 @@ const profilePage = requireLogin(() => {
       <div class="grow"><div class="display" style="font-size:32px">${esc(u.first_name)} ${esc(u.last_name)}</div><div class="muted small">${esc(u.email)}</div>
       <div class="row" style="gap:6px;margin-top:8px">${u.email_verified ? '<span class="badge badge-ok">Verified</span>' : '<span class="badge badge-gold">Email not verified</span>'}${state.corporate ? `<span class="badge">${esc(state.corporate.company)}</span>` : ''}</div></div></div>
     <div class="section-title"><h2>Account</h2></div>
-    <div class="menu-list">${item('#/profile/edit', 'user', 'Personal information')}${item('#/profile/payments', 'card', 'Payment history')}${item('#/profile/codes', 'tag', 'Discount codes')}${item('#/profile/notifications', 'bell', 'Notifications')}${item('#/profile/security', 'shield', 'Password & security')}</div>
+    <div class="menu-list">${item('#/profile/edit', 'user', 'Personal information')}${item('#/wallet', 'wallet', 'Wallet', '<span class="muted small" id="walBal"></span>')}${item('#/profile/payments', 'card', 'Payment history')}${item('#/profile/codes', 'tag', 'Discount codes')}${item('#/profile/notifications', 'bell', 'Notifications')}${item('#/profile/security', 'shield', 'Password & security')}</div>
     ${state.corporate ? `<div class="section-title"><h2>Company</h2></div><div class="menu-list">${item('#/company', 'building', esc(state.corporate.company), `<span class="muted small">${esc(state.corporate.package)}</span>`)}</div>` : ''}
     <div class="section-title"><h2>App</h2></div>
     <div class="menu-list"><button class="menu-item" id="install"><span class="mi">${icon('phone', 20)}</span><span>Install Privora</span><span class="muted small" id="instState"></span><span class="chev">${icon('chevron', 18)}</span></button>
@@ -672,6 +729,7 @@ const profilePage = requireLogin(() => {
     <button class="btn btn-ghost btn-block" id="logout" style="margin-top:26px">${icon('logout', 16)} Log out</button>
     <p class="muted tiny center" style="margin-top:18px">Member since ${fmt.date(u.created_at)}</p>`;
   $('#install').onclick = () => showInstallSheet();
+  api('GET', '/api/wallet').then((w) => { const el = $('#walBal'); if (el) el.textContent = eur(w.balance_cents); }).catch(() => {});
   pwa.on((m) => { const el = $('#instState'); if (el) el.textContent = m === 'installed' ? 'Installed' : ''; });
   $('#logout').onclick = async () => { await api('POST', '/api/auth/logout'); state.me = null; state.corporate = null; go('/login'); };
   $('#av').onchange = (e) => {
@@ -710,12 +768,63 @@ const paymentsPage = requireLogin(async () => {
   loading();
   const r = await api('GET', '/api/me/payments');
   view.innerHTML = r.payments.length ? `<div class="stack" style="--gap:10px;margin-top:14px">${r.payments.map((p) => `
-    <div class="card" style="padding:18px"><div class="row between"><div><div class="h4">${eur(p.amount_cents)}</div><div class="muted small">${esc(p.description || '')}</div></div>
+    <div class="card" style="padding:18px"><div class="row between"><div><div class="h4">${p.kind === 'wallet_topup' ? '+' : ''}${eur(p.amount_cents)}</div><div class="muted small">${esc(p.description || '')}${p.provider === 'wallet' ? ' · paid from wallet' : ''}</div></div>
       <div class="row" style="gap:6px">${p.mode === 'test' ? '<span class="badge badge-test">Test</span>' : ''}<span class="badge ${p.status === 'succeeded' ? 'badge-ok' : p.status.includes('refund') ? 'badge-gold' : ''}">${esc(p.status.replace('_', ' '))}</span></div></div>
-      <div class="row between small muted" style="margin-top:10px"><span>${esc(p.reference)} · ${fmt.dateTime(p.paid_at || p.created_at)}</span><span>excl. VAT ${eur(p.net_cents)} · VAT ${eur(p.vat_cents)}</span></div>
-      ${p.refunded_cents ? `<div class="small gold" style="margin-top:6px">Refunded ${eur(p.refunded_cents)}</div>` : ''}
+      <div class="row between small muted" style="margin-top:10px"><span>${esc(p.reference)} · ${fmt.dateTime(p.paid_at || p.created_at)}</span><span>${p.kind === 'wallet_topup' ? 'Wallet top-up' : `excl. VAT ${eur(p.net_cents)} · VAT ${eur(p.vat_cents)}`}</span></div>
+      ${p.refunded_cents ? `<div class="small gold" style="margin-top:6px">${p.provider === 'wallet' ? 'Returned to wallet' : 'Refunded to card'} ${eur(p.refunded_cents)}</div>` : ''}
       ${p.reservation_id ? `<a class="btn btn-text small" href="#/booking/${p.reservation_id}" style="margin-top:8px">View booking</a>` : ''}</div>`).join('')}</div>`
     : `<div class="empty"><div class="ico">${icon('card', 22)}</div>No payments yet.</div>`;
+});
+const TX_LABEL = { topup: 'Top-up', booking: 'Booking', refund: 'Refund', adjustment: 'Adjustment by Privora', cashout: 'Paid back to card' };
+const walletPage = requireLogin(async () => {
+  chrome({ title: 'Wallet', back: '/profile' });
+  loading();
+  const w = await api('GET', '/api/wallet');
+  const s = w.settings;
+  const room = s.max_balance_cents - w.balance_cents;
+  view.innerHTML = `<div class="fade-in">
+    <div class="card card-gold wallet-hero"><div class="row between"><div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>${w.provider === 'test' ? '<span class="badge badge-test">Test mode</span>' : ''}</div>
+      <div class="tiny muted eyebrow" style="margin-top:26px;color:var(--muted)">Balance</div>
+      <div class="display" style="font-size:58px;line-height:1">${eur(w.balance_cents)}</div>
+      <div class="muted small" style="margin-top:8px">${w.balance_cents ? `Enough for ${Math.floor(w.balance_cents / (state.cfg?.slot_price_cents || 4000))} private session(s) at ${eur(state.cfg?.slot_price_cents || 4000)}` : 'Top up once, then book instantly.'}</div></div>
+
+    <div class="section-title"><h2>Top up</h2><span class="muted small">min. ${eur(s.min_topup_cents)}</span></div>
+    ${room < s.min_topup_cents ? `<div class="notice">${icon('info', 18)}<div class="small">Your wallet is at its maximum of ${eur(s.max_balance_cents)}.</div></div>` : `
+    <div class="preset-grid">${s.presets_cents.filter((c) => c <= room).map((c, i) => `<button class="preset ${i === 1 ? 'active' : ''}" data-amt="${c}">${eur(c).replace('.00', '')}</button>`).join('')}</div>
+    <label class="field" style="margin-top:12px"><span>Or another amount (€)</span><input class="input" id="amt" type="number" inputmode="decimal" min="${s.min_topup_cents / 100}" max="${Math.min(s.max_topup_cents, room) / 100}" step="1" placeholder="${s.min_topup_cents / 100}"></label>
+    <div class="form-error" id="err" style="margin-top:6px"></div>
+    ${w.provider === 'test' ? `<div class="notice notice-test" style="margin-top:12px">${icon('info', 18)}<div class="small"><b>Test mode.</b> Stripe is not connected yet. Top-ups run in a sandbox and add test credit only — no real money.</div></div>`
+      : w.provider === 'none' ? `<div class="notice notice-err" style="margin-top:12px">${icon('info', 18)}<div class="small">Online payments are not configured yet. Please contact Privora.</div></div>`
+        : `<div class="muted tiny center" style="margin-top:12px">${icon('lock', 12)} Secure payment by Stripe — card, Apple Pay, Google Pay, Bancontact.</div>`}
+    <button class="btn btn-gold btn-lg btn-block" id="go" style="margin-top:14px" ${w.provider === 'none' ? 'disabled' : ''}>Top up</button>`}
+
+    <div class="card card-flat small wallet-info" style="margin-top:22px;padding:16px 18px">
+      <div class="row" style="gap:10px;align-items:flex-start">${icon('check', 16)}<span>Bookings are paid instantly from your balance.</span></div>
+      <div class="row" style="gap:10px;align-items:flex-start;margin-top:8px">${icon('check', 16)}<span>When someone joins your open session, or you cancel in time, the refund lands back in your wallet immediately.</span></div>
+      <div class="row" style="gap:10px;align-items:flex-start;margin-top:8px">${icon('check', 16)}<span>Each booking has its own receipt with VAT.</span></div></div>
+
+    <div class="section-title"><h2>History</h2></div>
+    ${w.transactions.length ? `<div class="card" style="padding:0 18px"><div class="list">${w.transactions.map((t) => `
+      <${t.reservation_id ? `a href="#/booking/${t.reservation_id}"` : 'div'} class="list-row"><div class="grow"><div>${esc(TX_LABEL[t.type] || t.type)}${t.payment_mode === 'test' && t.type === 'topup' ? ' <span class="badge badge-test" style="height:18px">test</span>' : ''}</div>
+        <div class="muted small">${esc(t.description || '')} · ${fmt.dateTime(t.created_at)}</div></div>
+        <div style="text-align:right"><div class="num ${t.amount_cents > 0 ? 'gold' : ''}">${t.amount_cents > 0 ? '+' : '−'}${eur(Math.abs(t.amount_cents))}</div><div class="muted tiny">${eur(t.balance_after_cents)}</div></div></${t.reservation_id ? 'a' : 'div'}>`).join('')}</div></div>`
+    : `<div class="empty"><div class="ico">${icon('wallet', 22)}</div>No wallet activity yet.</div>`}</div>`;
+  let amount = Number(view.querySelector('.preset.active')?.dataset.amt || view.querySelector('.preset')?.dataset.amt || 0);
+  const label = () => { const b = $('#go'); if (b) b.textContent = amount ? `Top up ${eur(amount)}` : 'Top up'; };
+  view.querySelectorAll('.preset').forEach((b) => b.onclick = () => {
+    amount = Number(b.dataset.amt); $('#amt').value = '';
+    view.querySelectorAll('.preset').forEach((x) => x.classList.toggle('active', x === b)); label();
+  });
+  $('#amt') && ($('#amt').oninput = (e) => {
+    amount = Math.round(Number(e.target.value) * 100) || 0;
+    view.querySelectorAll('.preset').forEach((x) => x.classList.remove('active')); label();
+  });
+  label();
+  $('#go') && ($('#go').onclick = (e) => busy(e.target, async () => {
+    $('#err').textContent = '';
+    if (amount < s.min_topup_cents || amount > s.max_topup_cents) { $('#err').textContent = `Choose an amount between ${eur(s.min_topup_cents)} and ${eur(s.max_topup_cents)}.`; return; }
+    try { await startTopup(amount, sessionStorage.getItem('privora_after_topup')); } catch (err) { $('#err').textContent = err.message; }
+  }));
 });
 const codesPage = requireLogin(async () => {
   chrome({ title: 'Discount codes', back: '/profile' });
@@ -769,7 +878,7 @@ const routes = [
   ['/verify/:token', verifyPage], ['/invite/:token', invitePage],
   ['/book', bookPage], ['/pay/:ref', payPage], ['/payment-return/:ref', paymentReturnPage], ['/confirmed/:id', confirmedPage],
   ['/bookings', bookingsPage], ['/booking/:id', bookingDetailPage],
-  ['/profile', profilePage], ['/profile/edit', editProfilePage], ['/profile/security', securityPage], ['/profile/payments', paymentsPage],
+  ['/profile', profilePage], ['/profile/edit', editProfilePage], ['/profile/security', securityPage], ['/profile/payments', paymentsPage], ['/wallet', walletPage],
   ['/profile/codes', codesPage], ['/profile/notifications', notificationsPage], ['/company', companyPage],
   ['/install', () => { go('/profile'); setTimeout(showInstallSheet, 50); }],
 ].map(([p, h]) => [p, async (...a) => {

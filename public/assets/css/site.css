@@ -13,7 +13,8 @@
 @media (max-width: 520px) { .nav-login { display: none; } }
 
 .hero { position: relative; min-height: 100svh; display: flex; align-items: flex-end; padding: 140px 0 90px; overflow: hidden; }
-.hero-media { position: absolute; inset: -4%; background: #121212 center/cover no-repeat; filter: grayscale(.35) contrast(1.05) brightness(.62); transform: scale(1.04); animation: heroZoom 18s var(--ease) both; }
+.hero-media { position: absolute; inset: 0; background: radial-gradient(ellipse 70% 60% at 78% 30%, rgba(197,164,90,.16), transparent 60%), radial-gradient(ellipse 50% 50% at 10% 90%, rgba(216,189,131,.07), transparent 60%), linear-gradient(160deg, #111 0%, #080808 60%); }
+.hero-media::after { position: absolute; right: -6vw; top: 50%; transform: translateY(-50%); font-family: var(--display); font-size: min(70vw, 900px); line-height: 1; color: transparent; -webkit-text-stroke: 1px rgba(197,164,90,.12); content: "P"; }
 @keyframes heroZoom { from { transform: scale(1.14); } to { transform: scale(1.04); } }
 .hero-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 8, 8, .55) 0%, rgba(8, 8, 8, .15) 35%, rgba(8, 8, 8, .85) 78%, #080808 100%), radial-gradient(80% 60% at 85% 20%, rgba(197, 164, 90, .18), transparent 60%); }
 .hero-inner { position: relative; }
@@ -37,13 +38,7 @@
 .about-points { margin-top: 30px; display: grid; gap: 12px; font-size: 14px; color: #cfcfcf; }
 @media (max-width: 860px) { .about { grid-template-columns: 1fr; gap: 30px; } }
 
-.gallery { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; height: 520px; padding: 0 10px; }
-.g { background: #151515 center/cover no-repeat; position: relative; overflow: hidden; border-radius: 6px; filter: grayscale(.3) brightness(.8); transition: filter .8s var(--ease); }
-.g:hover { filter: grayscale(0) brightness(.95); }
-.g::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 55%, rgba(8, 8, 8, .85)); }
-.g span { position: absolute; left: 22px; bottom: 18px; z-index: 1; font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: var(--gold-2); }
-@media (max-width: 720px) { .gallery { grid-template-columns: 1fr 1fr; height: auto; } .g1 { grid-column: span 2; height: 280px; } .g2, .g3 { height: 200px; } }
-
+@media (max-width: 720px) { 
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--border); }
 .step { padding: 34px 30px 10px 0; border-right: 1px solid var(--border); margin-right: 30px; }
 .step:last-child { border-right: 0; }

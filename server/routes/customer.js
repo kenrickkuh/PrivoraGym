@@ -11,6 +11,7 @@ const P = require('../lib/payments');
 const D = require('../lib/discounts');
 const C = require('../lib/corporate');
 const AC = require('../lib/access');
+const W = require('../lib/wallet');
 const { getSetting, slotPriceCents } = require('../lib/settings');
 const { fail, localDate, addDays, isDateStr, sha256 } = require('../lib/util');
 const { notifyLater } = require('../lib/notify');
@@ -69,8 +70,22 @@ r.get('/me/dashboard', (req, res) => {
       upcoming: upcoming.length,
     },
     price_cents: slotPriceCents(),
+    wallet: { balance_cents: W.balance(u.id) },
   });
 });
+
+// ---------------------------------------------------------------- wallet
+r.get('/wallet', (req, res) => {
+  const w = getSetting('wallet');
+  res.json({
+    balance_cents: W.balance(req.user.id), transactions: W.history(req.user.id),
+    settings: { min_topup_cents: w.min_topup_cents, max_topup_cents: w.max_topup_cents, max_balance_cents: w.max_balance_cents, presets_cents: w.presets_cents },
+    provider: P.provider(), mode: config.paymentMode,
+  });
+});
+r.post('/wallet/topup', A.rateLimit('topup', 20, 15 * 60e3), wrap(async (req, res) => {
+  res.status(201).json(await B.startTopup(req.user, Math.round(Number(req.body?.amount_cents))));
+}));
 
 r.patch('/me', wrap(async (req, res) => {
   const b = req.body || {};
@@ -138,7 +153,7 @@ r.post('/me/push-subscription', wrap(async (req, res) => {
 // ---------------------------------------------------------------- bookings
 r.post('/bookings/quote', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json({ quote: B.quote(req.user, { start_at: Number(b.start_at), type: b.type, reservation_id: b.reservation_id ? Number(b.reservation_id) : null, code: b.code, use_corporate: !!b.use_corporate }) });
+  res.json({ quote: B.quote(req.user, { start_at: Number(b.start_at), type: b.type, reservation_id: b.reservation_id ? Number(b.reservation_id) : null, code: b.code, use_corporate: !!b.use_corporate }), wallet_balance_cents: W.balance(req.user.id) });
 }));
 r.post('/bookings', A.rateLimit('book', 30, 60e3), wrap(async (req, res) => {
   const b = req.body || {};
@@ -164,7 +179,7 @@ function myPayment(req) {
 }
 r.get('/payments/:ref', (req, res) => {
   const p = myPayment(req);
-  res.json({ payment: P.publicPayment(p), booking: p.reservation_id ? B.reservationDetail(p.reservation_id, req.user.id) : null, provider: P.provider() });
+  res.json({ payment: P.publicPayment(p), booking: p.reservation_id ? B.reservationDetail(p.reservation_id, req.user.id) : null, provider: P.provider(), wallet_balance_cents: W.balance(req.user.id) });
 });
 /** TEST MODE ONLY: completes a sandbox payment. Refused whenever Stripe is configured or test payments are disabled. */
 r.post('/payments/:ref/test-complete', wrap(async (req, res) => {
@@ -177,17 +192,17 @@ r.post('/payments/:ref/test-complete', wrap(async (req, res) => {
     return res.json({ payment: P.publicPayment(get('SELECT * FROM payments WHERE id=?', p.id)) });
   }
   B.confirmPayment(p.id, { paymentIntent: `test_${p.reference}` });
-  res.json({ payment: P.publicPayment(get('SELECT * FROM payments WHERE id=?', p.id)), booking: B.reservationDetail(p.reservation_id, req.user.id) });
+  res.json({ payment: P.publicPayment(get('SELECT * FROM payments WHERE id=?', p.id)), booking: p.reservation_id ? B.reservationDetail(p.reservation_id, req.user.id) : null, wallet_balance_cents: W.balance(req.user.id) });
 }));
 /** Stripe redirect return: verify server-side against Stripe (does not trust the URL). */
 r.post('/payments/:ref/verify', wrap(async (req, res) => {
   const p = myPayment(req);
-  if (p.provider === 'stripe' && p.status === 'pending' && p.provider_session_id) {
+  if (p.provider === 'stripe' && (p.status === 'pending' || p.status === 'expired') && p.provider_session_id) {
     const s = await P.fetchStripeSession(p.provider_session_id);
     if (s.payment_status === 'paid' && s.client_reference_id === p.reference) B.confirmPayment(p.id, { paymentIntent: s.payment_intent });
   }
   const fresh = get('SELECT * FROM payments WHERE id=?', p.id);
-  res.json({ payment: P.publicPayment(fresh), booking: B.reservationDetail(p.reservation_id, req.user.id) });
+  res.json({ payment: P.publicPayment(fresh), booking: p.reservation_id ? B.reservationDetail(p.reservation_id, req.user.id) : null, wallet_balance_cents: W.balance(req.user.id) });
 }));
 r.post('/payments/:ref/abandon', wrap(async (req, res) => {
   B.abandonPayment(req.user, req.params.ref);

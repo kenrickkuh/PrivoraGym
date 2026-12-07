@@ -27,7 +27,7 @@ app.use((req, res, next) => {
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     'Content-Security-Policy': [
-      "default-src 'self'", "img-src 'self' data: blob: https://images.unsplash.com", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "default-src 'self'", "img-src 'self' data: blob:", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com", "script-src 'self'", "connect-src 'self'", "frame-ancestors 'none'",
       "form-action 'self' https://checkout.stripe.com", "base-uri 'self'",
     ].join('; '),
@@ -82,6 +82,7 @@ app.get('/api/public/config', (req, res) => {
     business: S.getSetting('business'),
     packages: all('SELECT code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description FROM corporate_packages WHERE active=1 ORDER BY sort'),
     payments: { provider: P.provider(), mode: config.paymentMode },
+    wallet: S.getSetting('wallet'),
     email_mode: emailMode(),
     dev: config.devTools,
   });
@@ -122,7 +123,7 @@ app.get(['/admin', '/admin/{*rest}'], (req, res) => res.sendFile(path.join(pub, 
 
 // ---- errors
 app.use((err, req, res, _next) => {
-  if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code });
+  if (err instanceof AppError) return res.status(err.status).json({ error: err.message, code: err.code, ...(err.details || {}) });
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Upload too large' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid JSON' });
   if (String(err.message).includes('UNIQUE constraint failed: reservations.start_at')) return res.status(409).json({ error: 'Sorry — this time slot was just taken.', code: 'slot_taken' });

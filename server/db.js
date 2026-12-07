@@ -125,12 +125,12 @@ CREATE INDEX IF NOT EXISTS ix_participants_user ON reservation_participants(user
 CREATE TABLE IF NOT EXISTS payments (
   id INTEGER PRIMARY KEY,
   reference TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL DEFAULT 'booking' CHECK (kind IN ('booking','corporate_invoice')),
+  kind TEXT NOT NULL DEFAULT 'booking' CHECK (kind IN ('booking','corporate_invoice','wallet_topup')),
   user_id INTEGER REFERENCES users(id),
   reservation_id INTEGER REFERENCES reservations(id),
   participant_id INTEGER REFERENCES reservation_participants(id),
   corporate_invoice_id INTEGER REFERENCES corporate_invoices(id),
-  provider TEXT NOT NULL CHECK (provider IN ('stripe','test','manual')),
+  provider TEXT NOT NULL CHECK (provider IN ('stripe','test','manual','wallet')),
   mode TEXT NOT NULL CHECK (mode IN ('live','test')),
   status TEXT NOT NULL CHECK (status IN ('pending','succeeded','failed','expired','refunded','partially_refunded')),
   currency TEXT NOT NULL DEFAULT 'eur',
@@ -157,13 +157,30 @@ CREATE TABLE IF NOT EXISTS refunds (
   amount_cents INTEGER NOT NULL,
   vat_cents INTEGER NOT NULL,
   net_cents INTEGER NOT NULL,
-  reason TEXT NOT NULL CHECK (reason IN ('cancellation','shared_rebalance','admin','late_payment')),
+  reason TEXT NOT NULL CHECK (reason IN ('cancellation','shared_rebalance','admin','late_payment','wallet_cashout')),
   status TEXT NOT NULL CHECK (status IN ('pending','succeeded','failed')),
   provider_refund_id TEXT,
   error TEXT,
   created_at INTEGER NOT NULL,
   processed_at INTEGER
 );
+
+-- Prepaid wallet ledger. Balance = SUM(amount_cents) per user; every row also stores the balance after it.
+CREATE TABLE IF NOT EXISTS wallet_transactions (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('topup','booking','refund','adjustment','cashout')),
+  amount_cents INTEGER NOT NULL,
+  balance_after_cents INTEGER NOT NULL,
+  payment_id INTEGER REFERENCES payments(id),
+  reservation_id INTEGER REFERENCES reservations(id),
+  refund_id INTEGER REFERENCES refunds(id),
+  description TEXT,
+  created_by INTEGER REFERENCES users(id),
+  is_sample INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_wallet_user ON wallet_transactions(user_id, id);
 
 CREATE TABLE IF NOT EXISTS discount_codes (
   id INTEGER PRIMARY KEY,
@@ -353,6 +370,22 @@ CREATE TABLE IF NOT EXISTS audit_log (
   at INTEGER NOT NULL
 );
 `;
+// Older databases: widen the CHECK constraints of payments/refunds for the wallet (table rebuild, data kept).
+function widenChecks() {
+  const sqlOf = (t) => db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name=?").get(t)?.sql || '';
+  const fix = [];
+  if (sqlOf('payments') && !sqlOf('payments').includes('wallet_topup')) fix.push('payments');
+  if (sqlOf('refunds') && !sqlOf('refunds').includes('wallet_cashout')) fix.push('refunds');
+  if (!fix.length) return;
+  const fresh = (t) => SCHEMA.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${t} \\([\\s\\S]*?\\n\\);`))[0];
+  db.exec('PRAGMA foreign_keys = OFF; BEGIN');
+  for (const t of fix) {
+    db.exec(fresh(t).replace(`IF NOT EXISTS ${t} (`, `${t}__new (`));
+    db.exec(`INSERT INTO ${t}__new SELECT * FROM ${t}; DROP TABLE ${t}; ALTER TABLE ${t}__new RENAME TO ${t};`);
+  }
+  db.exec('COMMIT; PRAGMA foreign_keys = ON;');
+}
+widenChecks();
 db.exec(SCHEMA);
 
 // ---- helpers --------------------------------------------------------------

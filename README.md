@@ -29,6 +29,7 @@ On first start the server creates:
 |---|---|
 | Accounts, roles, email verification, password reset | ✅ Working |
 | Booking calendar, private/open sessions, price splitting, double-booking prevention | ✅ Working, validated server-side |
+| Prepaid wallet: top-up, bookings paid from balance, refunds back to the wallet | ✅ Working |
 | Discount codes, loyalty rewards, corporate credits | ✅ Working |
 | Admin: bookings, customers, finance, discounts, corporate, settings | ✅ Working |
 | Access credentials (PIN and QR, time-limited, revoked on cancellation) | ✅ Issued and validated by the server |
@@ -43,11 +44,12 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 ## Booking rules (server-side)
 
 - **Private session:** the customer pays the full slot price and the slot is removed from availability. A private session cannot be joined.
-- **Open session:** the host pays the full price, so a session is never confirmed underpaid. Each person who joins pays `price ÷ participants` (€20, €13.33, €10). Once the joiner's payment succeeds, earlier participants are refunded the difference automatically, so everyone ends up paying an equal share. Rounding cents go to the earliest participants, so shares always add up exactly to the slot price. Refunds can never take the total collected below the slot price minus any discounts. If a participant leaves, the others are never charged more.
+- **Wallet:** customers top up a prepaid PRIVORA wallet through Stripe (minimum, maximum and quick amounts are set in Admin → Settings → Wallet). Every booking is paid from the balance inside the booking transaction, so it is confirmed instantly; with too little balance the booking is refused (`402 insufficient_balance`) and nothing is reserved. Refunds of wallet payments (cancellations, open-session price drops) are credited back to the wallet immediately, so there are no card refunds and no refund fees. Card fees apply only to top-ups. The ledger (`wallet_transactions`) is append-only and can never go below zero. Admins can credit or debit a wallet with a mandatory note, and in exceptional cases pay a balance back to the card by refunding top-ups.
+- **Open session:** the host pays the full price, so a session is never confirmed underpaid. Each person who joins pays `price ÷ participants` (€20, €13.33, €10). The moment a joiner is confirmed, earlier participants get the difference back in their wallet, so everyone ends up paying an equal share. Rounding cents go to the earliest participants, so shares always add up exactly to the slot price. Refunds can never take the total collected below the slot price minus any discounts. If a participant leaves, the others are never charged more.
 - **Capacity and races:** every check-and-write runs inside one serialised SQLite transaction (`BEGIN IMMEDIATE`). A partial unique index also guarantees one active reservation per slot. The test suite fires two simultaneous requests for the last place and asserts exactly one succeeds.
-- **Payment holds:** a slot or place is held while the customer pays, for 30 minutes by default. Expired holds are released every minute. If a payment arrives after its hold expired, the place is reinstated when it is still free; otherwise the payment is refunded in full.
+- **Top-ups:** a top-up checkout expires after 30 minutes. If the money still arrives after that, it is credited anyway.
 - **Cancellation:** full refund ≥ 24 h before the session, 50% ≥ 6 h before (both configurable). Corporate hours are restored ≥ 24 h before. Cancelling revokes the access credential immediately.
-- **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked.
+- **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked. Top-ups are recorded as prepaid balance (no VAT, not revenue); revenue and VAT are recorded on each booking paid from the wallet, and every booking has its own receipt. Have your accountant confirm this treatment for your situation.
 
 ## Architecture
 
@@ -57,7 +59,8 @@ server/
   db.js               SQLite schema (node:sqlite) and transaction helper
   seed.js             Roles, defaults, packages, admin, flagged sample data
   lib/booking.js      Booking engine: slots, quotes, create/join, confirm, rebalance, cancel, expiry, loyalty, reminders
-  lib/payments.js     Stripe Checkout (REST), webhook signature check, refunds, test sandbox
+  lib/payments.js     Stripe Checkout for top-ups (REST), webhook signature check, refunds, test sandbox
+  lib/wallet.js       Prepaid wallet ledger (balance, debit, credit, history)
   lib/discounts.js    Code validation (personal/public/corporate, limits, expiry)
   lib/corporate.js    Memberships, weekly balances, debits/credits, invoices, renewals
   lib/access.js       Credentials, door-side validation, lock-provider adapters
@@ -74,7 +77,7 @@ public/
 tests/api.test.js     End-to-end journey and edge-case tests
 ```
 
-**Data model:** users, customer_profiles, roles, role_permissions, sessions, auth_tokens, settings, reservations, reservation_participants, payments, refunds, discount_codes, discount_usages, loyalty_awards, corporate_packages, corporate_accounts, corporate_employees, package_balances, corporate_usage, corporate_invoices, access_credentials, access_events, notifications, push_subscriptions, contact_messages, audit_log.
+**Data model:** users, customer_profiles, roles, role_permissions, sessions, auth_tokens, settings, reservations, reservation_participants, payments, refunds, wallet_transactions, discount_codes, discount_usages, loyalty_awards, corporate_packages, corporate_accounts, corporate_employees, package_balances, corporate_usage, corporate_invoices, access_credentials, access_events, notifications, push_subscriptions, contact_messages, audit_log.
 
 **Security:**
 - Passwords are hashed with scrypt.

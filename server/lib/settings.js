@@ -18,6 +18,12 @@ const DEFAULTS = {
     payment_hold_minutes: 30,     // Stripe Checkout needs >= 30 min
     shared_join_cutoff_minutes: 0,// shared sessions can be joined until start
   },
+  wallet: {
+    min_topup_cents: 2000,        // a higher minimum keeps fixed card fees low
+    max_topup_cents: 50000,
+    max_balance_cents: 100000,
+    presets_cents: [2000, 4000, 8000, 16000],
+  },
   opening_hours: {
     mon: { open: '06:00', close: '23:00', closed: false },
     tue: { open: '06:00', close: '23:00', closed: false },
@@ -105,6 +111,17 @@ function validate(key, v) {
       o.payment_hold_minutes = int(o.payment_hold_minutes, 30, 120, 'Payment hold');
       o.shared_join_cutoff_minutes = int(o.shared_join_cutoff_minutes, 0, 1440, 'Join cut-off');
       break;
+    case 'wallet': {
+      o.min_topup_cents = int(o.min_topup_cents, 100, 100000, 'Minimum top-up');
+      o.max_topup_cents = int(o.max_topup_cents, o.min_topup_cents, 500000, 'Maximum top-up');
+      o.max_balance_cents = int(o.max_balance_cents, o.max_topup_cents, 1000000, 'Maximum balance');
+      const pre = (Array.isArray(o.presets_cents) ? o.presets_cents : String(o.presets_cents).split(','))
+        .map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0);
+      if (!pre.length || pre.length > 6) fail(400, 'Enter between 1 and 6 top-up presets');
+      for (const x of pre) if (x < o.min_topup_cents || x > o.max_topup_cents) fail(400, 'Each preset must be between the minimum and maximum top-up');
+      o.presets_cents = [...new Set(pre)].sort((a, b) => a - b);
+      break;
+    }
     case 'opening_hours':
       for (const day of Object.keys(d)) {
         const x = { ...d[day], ...(o[day] || {}) };

@@ -64,8 +64,17 @@ const T = {
       ['Payment reference', d.reference], ['Description', d.description],
       ['Amount excl. VAT', eur(d.net)], [`VAT (${(d.vat_rate_bp / 100).toFixed(2)}%)`, eur(d.vat)],
       ['Total incl. VAT', eur(d.amount)], ...(d.discount ? [['Discount applied', '−' + eur(d.discount)]] : []),
-      ['Mode', d.mode === 'live' ? 'Live payment' : 'TEST MODE — no money was charged'],
+      ...(d.method === 'wallet' ? [['Paid with', d.mode === 'live' ? 'PRIVORA wallet' : 'PRIVORA wallet (TEST MODE credit — no real money)']]
+        : [['Mode', d.mode === 'live' ? 'Live payment' : 'TEST MODE — no money was charged']]),
     ])),
+  }),
+  wallet_topup: (d) => ({
+    subject: `Wallet topped up — ${eur(d.amount)}`,
+    text: `Your PRIVORA wallet was topped up with ${eur(d.amount)}. New balance: ${eur(d.balance)}.`,
+    html: layout('Your wallet is topped up.', table([
+      ['Reference', d.reference], ['Top-up', eur(d.amount)], ['New balance', eur(d.balance)],
+      ['Mode', d.mode === 'live' ? 'Live payment' : 'TEST MODE — no money was charged'],
+    ]) + '<p style="color:#929292;font-size:13px">Your balance is used to pay bookings instantly. Refunds are credited back to your wallet.</p>', { url: `${config.appUrl}/app/#/book`, label: 'Book a session' }),
   }),
   reminder: (d) => ({
     subject: `Reminder: your session ${d.when}`,
@@ -74,16 +83,16 @@ const T = {
   }),
   cancellation: (d) => ({
     subject: `Cancelled — ${d.reference}`,
-    text: `Your session ${d.when} was cancelled. Refund: ${eur(d.refund)}.`,
+    text: `Your session ${d.when} was cancelled. Refund: ${eur(d.refund)}${d.refund ? ' (credited to your PRIVORA wallet)' : ''}.`,
     html: layout('Your booking was cancelled.', table([
-      ['Reference', d.reference], ['Session', d.when], ['Refund', eur(d.refund)],
+      ['Reference', d.reference], ['Session', d.when], ['Refund', d.refund ? `${eur(d.refund)} · credited to your wallet` : eur(0)],
       ...(d.minutes_restored ? [['Company hours restored', `${d.minutes_restored / 60} h`]] : []),
     ]) + (d.reason ? `<p style="color:#929292">${esc(d.reason)}</p>` : '')),
   }),
   shared_refund: (d) => ({
     subject: 'Someone joined your session — your price dropped',
-    text: `${d.participants} people now share your session ${d.when}. We refunded ${eur(d.refund)}.`,
-    html: layout('Your price just dropped.', `Your open session on <b style="color:#fff">${esc(d.when)}</b> now has ${d.participants} participants. The cost is shared equally, so we refunded <b style="color:#C5A45A">${eur(d.refund)}</b> to your original payment method.`),
+    text: `${d.participants} people now share your session ${d.when}. ${eur(d.refund)} was credited back to your wallet.`,
+    html: layout('Your price just dropped.', `Your open session on <b style="color:#fff">${esc(d.when)}</b> now has ${d.participants} participants. The cost is shared equally, so <b style="color:#C5A45A">${eur(d.refund)}</b> was credited back to your PRIVORA wallet instantly.`),
   }),
   discount_issued: (d) => ({
     subject: `A personal reward: ${d.percent}% off`,

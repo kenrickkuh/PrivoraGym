@@ -9,6 +9,7 @@ const D = require('../lib/discounts');
 const C = require('../lib/corporate');
 const AC = require('../lib/access');
 const S = require('../lib/settings');
+const W = require('../lib/wallet');
 const { fail, localDate, localTime, localMinutes, addDays, weekStart, isDateStr, localToUtc, vatSplit, parts } = require('../lib/util');
 const { notify, notifyLater, emailMode } = require('../lib/notify');
 const { inviteEmployee, removeEmployee } = require('./customer');
@@ -24,13 +25,26 @@ function revenueBetween(from, to) {
     FROM payments WHERE kind='booking' AND status IN ('succeeded','refunded','partially_refunded') AND paid_at >= ? AND paid_at < ?`, from, to);
   const corp = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
     FROM corporate_invoices WHERE status='paid' AND paid_at >= ? AND paid_at < ?`, from, to);
-  const ref = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
-    FROM refunds WHERE status IN ('succeeded','pending') AND created_at >= ? AND created_at < ?`, from, to);
+  // Wallet top-ups are prepaid balance, not revenue: revenue is recognised when the balance is spent on a booking.
+  const ref = get(`SELECT COALESCE(SUM(f.amount_cents),0) gross, COALESCE(SUM(f.vat_cents),0) vat, COALESCE(SUM(f.net_cents),0) net
+    FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.kind='booking' AND f.status IN ('succeeded','pending') AND f.created_at >= ? AND f.created_at < ?`, from, to);
   const gross = pay.gross + corp.gross - ref.gross;
   const vat = pay.vat + corp.vat - ref.vat;
   return {
     gross_cents: gross, vat_cents: vat, net_cents: gross - vat,
     individual_cents: pay.gross - ref.gross, corporate_cents: corp.gross, refunds_cents: ref.gross, payments_gross_cents: pay.gross,
+  };
+}
+function walletStats() {
+  const ms = monthStart(Date.now());
+  const top = (from) => get("SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) total FROM payments WHERE kind='wallet_topup' AND status IN ('succeeded','refunded','partially_refunded') AND paid_at >= ?", from);
+  return {
+    outstanding_cents: W.totalOutstanding(),
+    customers_with_balance: get('SELECT COUNT(*) n FROM (SELECT user_id FROM wallet_transactions GROUP BY user_id HAVING SUM(amount_cents) > 0)').n,
+    topups_month: top(ms), topups_all: top(0),
+    refunds_to_wallet_month_cents: get("SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE type='refund' AND created_at >= ?", ms).n,
+    refunds_to_wallet_all_cents: get("SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE type='refund'").n,
+    card_cashouts_cents: get("SELECT COALESCE(-SUM(amount_cents),0) n FROM wallet_transactions WHERE type='cashout'").n,
   };
 }
 function monthStart(ts) { const p = parts(ts); return localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0); }
@@ -80,6 +94,7 @@ r.get('/overview', (req, res) => {
     email: emailMode(),
     access: AC.providerStatus(),
     pending_refunds: get("SELECT COUNT(*) n FROM refunds WHERE status IN ('pending','failed')").n,
+    wallet: walletStats(),
     unread_messages: get('SELECT COUNT(*) n FROM contact_messages WHERE handled=0').n,
   });
 });
@@ -120,7 +135,7 @@ r.post('/bookings', wrap(async (req, res) => {
   const b = req.body || {};
   const user = A.loadUser(Number(b.user_id));
   if (!user) fail(404, 'Customer not found');
-  const mode = ['checkout', 'manual', 'complimentary'].includes(b.payment) ? b.payment : 'checkout';
+  const mode = ['wallet', 'manual', 'complimentary'].includes(b.payment) ? b.payment : 'wallet';
   const out = await B.createBooking(user, { start_at: Number(b.start_at), type: b.type, code: b.code }, {
     admin: true, actorId: req.user.id, adminPayment: mode, complimentary: mode === 'complimentary', notes: clean(b.notes, 500) || null,
   });
@@ -184,6 +199,8 @@ r.get('/customers/:id', (req, res) => {
     discounts: all(`SELECT d.*, (SELECT COUNT(*) FROM discount_usages x WHERE x.code_id=d.id AND x.user_id=? AND x.status='used') used
       FROM discount_codes d WHERE d.assigned_user_id=? ORDER BY d.created_at DESC`, id, id),
     corporate: C.membershipFor(id),
+    wallet: { balance_cents: W.balance(id), transactions: W.history(id, 200),
+      card_refundable_cents: get("SELECT COALESCE(SUM(amount_cents - refunded_cents),0) n FROM payments WHERE user_id=? AND kind='wallet_topup' AND status IN ('succeeded','partially_refunded')", id).n },
     notifications: all('SELECT id, template, subject, status, created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30', id),
   });
 });
@@ -203,6 +220,18 @@ r.patch('/customers/:id', wrap(async (req, res) => {
     audit(req.user.id, 'admin.update_customer', 'user', id, b);
   });
   res.json({ ok: true });
+}));
+/** Wallet: manual credit/debit with a mandatory note (audited). */
+r.post('/customers/:id/wallet/adjust', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  B.adjustWallet(req.user, id, Math.round(Number(req.body?.amount) * 100), req.body?.note);
+  res.json({ balance_cents: W.balance(id) });
+}));
+/** Wallet: pay balance back to the customer's card by refunding top-ups (may cost a provider fee). */
+r.post('/customers/:id/wallet/cashout', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  await B.cashOutWallet(req.user, id, Math.round(Number(req.body?.amount) * 100));
+  res.json({ balance_cents: W.balance(id) });
 }));
 /** Create a personal discount code for a customer */
 r.post('/customers/:id/discount', wrap(async (req, res) => {
@@ -243,6 +272,7 @@ r.get('/finance', (req, res) => {
     },
     test_mode_share: get("SELECT COALESCE(SUM(amount_cents),0) n FROM payments WHERE mode='test' AND status IN ('succeeded','refunded','partially_refunded')").n,
     open_invoices: get("SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) total FROM corporate_invoices WHERE status='open'"),
+    wallet: walletStats(),
   });
 });
 r.get('/transactions', (req, res) => {

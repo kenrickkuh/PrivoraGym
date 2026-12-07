@@ -139,7 +139,22 @@
 
 /* auth */
 .auth { min-height: calc(100svh - 80px); display: flex; flex-direction: column; justify-content: center; max-width: 420px; margin: 0 auto; padding: 20px 0; }
-.auth-bg { position: fixed; inset: 0; z-index: -1; background: #0b0b0b url('https://images.unsplash.com/photo-1540497077202-7c8a3999166f?auto=format&fit=crop&w=1600&q=70') center/cover; filter: grayscale(.5) brightness(.22); }
+.auth-bg { position: fixed; inset: 0; z-index: -1; background: radial-gradient(ellipse 80% 50% at 50% 0%, rgba(197,164,90,.12), transparent 65%), #080808; }
 .auth-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 8, 8, .4), #080808 85%); }
 .dev-note { font-size: 12px; border: 1px dashed #444; border-radius: 10px; padding: 10px 12px; color: var(--muted); }
 .dev-note b { color: var(--gold-2); font-weight: 500; }
+
+/* wallet */
+.wallet-card { margin-top: 14px; padding: 18px 20px; }
+.wallet-card .ico, .wallet-line svg { color: var(--gold); }
+.wallet-card .ico { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; background: var(--gold-soft); }
+.wallet-hero { padding: 24px 22px 26px; margin-top: 12px; }
+.wallet-line { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: #121212; }
+.wallet-line.short { border-color: rgba(197, 164, 90, .55); }
+.wallet-line.short .tiny { color: var(--gold-2); }
+.wallet-line b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; }
+.preset { height: 54px; border-radius: 14px; border: 1px solid var(--border); background: var(--card); color: #fff; font-size: 17px; font-variant-numeric: tabular-nums; cursor: pointer; transition: .2s; }
+.preset:hover { border-color: #444; }
+.preset.active { border-color: var(--gold); color: var(--gold-2); background: var(--gold-soft); }
+.wallet-info svg { flex: none; color: var(--gold); margin-top: 2px; }

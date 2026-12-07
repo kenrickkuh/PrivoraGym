@@ -10,6 +10,9 @@
  *    so everyone ends up paying an equal share. Refunds never let the total collected drop below the
  *    slot price (minus granted discounts).
  *  - If a participant cancels, the remaining participants are never charged more.
+ *
+ * Payment: customers pay every booking from their prepaid wallet, inside the booking transaction
+ * (instant confirmation, no payment hold). Refunds go back to the wallet. See lib/wallet.js.
  */
 const { get, all, run, insert, tx, audit } = require('../db');
 const { getSetting, slotPriceCents } = require('./settings');
@@ -20,6 +23,7 @@ const discounts = require('./discounts');
 const payments = require('./payments');
 const access = require('./access');
 const corporate = require('./corporate');
+const wallet = require('./wallet');
 const { notifyLater } = require('./notify');
 
 const ACTIVE = "('pending','confirmed')";
@@ -178,9 +182,9 @@ function quote(user, { start_at, type, reservation_id, code, use_corporate }) {
   const v = vatSplit(result.total_cents, vatBp);
   result.vat_cents = v.vat; result.net_cents = v.net;
   if (type === 'shared' && mode === 'create') {
-    result.note = 'You pay the full session price now. Each time someone joins, the price is split equally and the difference is refunded to you automatically.';
+    result.note = 'You pay the full session price now. Each time someone joins, the price is split equally and the difference is credited back to your wallet instantly.';
   } else if (mode === 'join') {
-    result.note = `The session price is split between ${participantsAfter} people. Earlier participants are refunded the difference automatically.`;
+    result.note = `The session price is split between ${participantsAfter} people. Earlier participants get the difference back in their wallet automatically.`;
   }
   return result;
 }
@@ -192,7 +196,7 @@ function sessionLabel(r) {
 
 /**
  * Creates a reservation (private or shared) and the host's participation.
- * opts.adminPayment: 'checkout' | 'manual' | 'complimentary' (admin-created bookings only)
+ * opts.adminPayment: 'wallet' | 'manual' | 'complimentary' (admin-created bookings only; customers always pay from their wallet)
  */
 async function createBooking(user, input, opts = {}) {
   const startAt = Number(input.start_at);
@@ -247,20 +251,19 @@ async function joinShared(user, reservationId, input = {}) {
   return afterSetup(user, pending);
 }
 
-/** Inside tx: either confirm immediately (nothing to pay) or create the pending payment. */
+/** Inside tx: confirm immediately when nothing is due, otherwise pay from the wallet (or record a manual payment). */
 function finishParticipantSetup(user, resId, partId, due, discount, opts) {
   const r = get('SELECT * FROM reservations WHERE id=?', resId);
   if (due === 0) {
     const effects = confirmParticipant(partId, null);
     return { reservation_id: resId, participant_id: partId, confirmed: true, effects };
   }
-  if (opts.adminPayment === 'manual') {
-    const p = payments.createPaymentRecord({ userId: user.id, reservationId: resId, participantId: partId, amountCents: due, vatBp: r.vat_rate_bp, discountCents: discount, description: sessionLabel(r), providerOverride: 'manual' });
-    const effects = markPaymentSucceeded(p.id, {});
-    return { reservation_id: resId, participant_id: partId, confirmed: true, payment_id: p.id, effects };
-  }
-  const p = payments.createPaymentRecord({ userId: user.id, reservationId: resId, participantId: partId, amountCents: due, vatBp: r.vat_rate_bp, discountCents: discount, description: sessionLabel(r), holdMinutes: getSetting('booking').payment_hold_minutes });
-  return { reservation_id: resId, participant_id: partId, confirmed: false, payment_id: p.id };
+  const manual = opts.adminPayment === 'manual';
+  const p = payments.createPaymentRecord({ userId: user.id, reservationId: resId, participantId: partId, amountCents: due, vatBp: r.vat_rate_bp, discountCents: discount, description: sessionLabel(r), providerOverride: manual ? 'manual' : 'wallet' });
+  // Throws 402 insufficient_balance when the wallet is short; the whole transaction (reservation included) rolls back.
+  if (!manual) wallet.post(user.id, 'booking', -due, { paymentId: p.id, reservationId: resId, description: sessionLabel(r), createdBy: opts.actorId || user.id });
+  const effects = markPaymentSucceeded(p.id, {});
+  return { reservation_id: resId, participant_id: partId, confirmed: true, payment_id: p.id, effects };
 }
 
 async function afterSetup(user, pending) {
@@ -294,6 +297,12 @@ function markPaymentSucceeded(paymentId, { paymentIntent }) {
   const p = get('SELECT * FROM payments WHERE id=?', paymentId);
   if (!p) fail(404, 'Payment not found');
   if (p.status === 'succeeded' || p.status === 'refunded' || p.status === 'partially_refunded') return { already: true };
+  if (p.kind === 'wallet_topup') {
+    // Money received (even after the checkout expired): always credit the wallet.
+    run("UPDATE payments SET status='succeeded', paid_at=?, provider_payment_intent=COALESCE(?, provider_payment_intent) WHERE id=?", Date.now(), paymentIntent || null, p.id);
+    wallet.post(p.user_id, 'topup', p.amount_cents, { paymentId: p.id, description: 'Wallet top-up' });
+    return { refunds: [], notifications: [[p.user_id, 'wallet_topup', { reference: p.reference, amount: p.amount_cents, balance: wallet.balance(p.user_id), mode: p.mode }, {}]] };
+  }
   run("UPDATE payments SET status='succeeded', paid_at=?, provider_payment_intent=COALESCE(?, provider_payment_intent) WHERE id=?", Date.now(), paymentIntent || null, p.id);
   const part = get('SELECT * FROM reservation_participants WHERE id=?', p.participant_id);
   if (part.status === 'pending' || (part.status === 'expired' && canRevive(part))) {
@@ -342,7 +351,7 @@ function confirmParticipant(partId, paymentId) {
   if (paymentId) {
     const p = get('SELECT * FROM payments WHERE id=?', paymentId);
     effects.notifications.push([part.user_id, 'payment_receipt', {
-      reference: p.reference, description: p.description, amount: p.amount_cents, vat: p.vat_cents, net: p.net_cents, vat_rate_bp: p.vat_rate_bp, discount: p.discount_cents, mode: p.provider === 'manual' ? 'live' : p.mode,
+      reference: p.reference, description: p.description, amount: p.amount_cents, vat: p.vat_cents, net: p.net_cents, vat_rate_bp: p.vat_rate_bp, discount: p.discount_cents, mode: p.provider === 'manual' ? 'live' : p.mode, method: p.provider,
     }, { reservationId: r.id }]);
   }
   return effects;
@@ -392,6 +401,71 @@ function confirmPayment(paymentId, info = {}) {
   return effects;
 }
 
+// ------------------------------------------------------------------ wallet top-up
+async function startTopup(user, amountCents) {
+  if (!user) fail(401, 'Please log in');
+  if (user.status !== 'active') fail(403, 'Your account is suspended. Please contact Privora.', 'suspended');
+  const w = getSetting('wallet');
+  const amt = Number(amountCents);
+  if (!Number.isInteger(amt) || amt < w.min_topup_cents || amt > w.max_topup_cents) {
+    fail(400, `Top up between €${(w.min_topup_cents / 100).toFixed(2)} and €${(w.max_topup_cents / 100).toFixed(2)}`, 'invalid_amount');
+  }
+  const bal = wallet.balance(user.id);
+  if (bal + amt > w.max_balance_cents) fail(400, `Your wallet can hold at most €${(w.max_balance_cents / 100).toFixed(2)}`, 'max_balance');
+  const payment = tx(() => payments.createPaymentRecord({
+    kind: 'wallet_topup', userId: user.id, amountCents: amt, vatBp: 0, description: 'PRIVORA wallet top-up',
+    holdMinutes: Math.max(30, getSetting('booking').payment_hold_minutes),
+  }));
+  let url;
+  try { url = await payments.startCheckout(payment, user); } catch (e) {
+    run("UPDATE payments SET status='failed' WHERE id=?", payment.id);
+    fail(502, `Payment provider unavailable: ${e.message}`, 'checkout_failed');
+  }
+  return { payment: payments.publicPayment(get('SELECT * FROM payments WHERE id=?', payment.id)), checkout_url: url };
+}
+
+/** Admin: manual credit (e.g. cash received, goodwill) or debit (correction). */
+function adjustWallet(actor, userId, amountCents, note) {
+  const amt = Number(amountCents);
+  if (!Number.isInteger(amt) || amt === 0 || Math.abs(amt) > 1000000) fail(400, 'Enter a non-zero amount');
+  if (!String(note || '').trim()) fail(400, 'Please add a note explaining the adjustment');
+  if (!get('SELECT 1 FROM users WHERE id=?', userId)) fail(404, 'Customer not found');
+  return tx(() => {
+    const id = wallet.post(userId, 'adjustment', amt, { description: String(note).trim().slice(0, 200), createdBy: actor.id });
+    audit(actor.id, 'admin.wallet_adjust', 'user', userId, { amount_cents: amt, note });
+    return id;
+  });
+}
+
+/**
+ * Admin: pay part of a wallet balance back to the customer's card by refunding their top-ups
+ * (newest first). Only for exceptional cases — card refunds can cost a provider fee.
+ */
+async function cashOutWallet(actor, userId, amountCents) {
+  const amt = Number(amountCents);
+  if (!Number.isInteger(amt) || amt <= 0) fail(400, 'Enter a positive amount');
+  const refunds = tx(() => {
+    const bal = wallet.balance(userId);
+    if (amt > bal) fail(400, `The wallet balance is only €${(bal / 100).toFixed(2)}`);
+    const tops = all("SELECT * FROM payments WHERE user_id=? AND kind='wallet_topup' AND status IN ('succeeded','partially_refunded') ORDER BY id DESC", userId);
+    const refundable = tops.reduce((s, p) => s + p.amount_cents - p.refunded_cents, 0);
+    if (amt > refundable) fail(400, `Only €${(refundable / 100).toFixed(2)} of top-ups can be refunded to a card. Use a wallet adjustment for the rest (e.g. paid out in cash).`);
+    let left = amt; const ids = [];
+    for (const p of tops) {
+      const x = Math.min(left, p.amount_cents - p.refunded_cents);
+      if (x <= 0) continue;
+      const rid = payments.queueRefund(p.id, x, 'wallet_cashout');
+      wallet.post(userId, 'cashout', -x, { paymentId: p.id, refundId: rid, description: 'Paid back to your card', createdBy: actor.id });
+      ids.push(rid); left -= x;
+      if (!left) break;
+    }
+    audit(actor.id, 'admin.wallet_cashout', 'user', userId, { amount_cents: amt });
+    return ids;
+  });
+  for (const id of refunds) await payments.processRefund(id);
+  return refunds.length;
+}
+
 // ------------------------------------------------------------------ expiry
 function expireParticipant(partId, why) {
   const part = get('SELECT * FROM reservation_participants WHERE id=?', partId);
@@ -417,8 +491,14 @@ function expireHolds() {
     const pay = tx(() => expireParticipant(d.id, 'hold_expired'));
     if (pay && pay.provider === 'stripe' && pay.provider_session_id) sessions.push(pay.provider_session_id);
   }
+  const topups = tx(() => {
+    const rows = all("SELECT * FROM payments WHERE kind='wallet_topup' AND status='pending' AND expires_at < ?", Date.now());
+    for (const p of rows) run("UPDATE payments SET status='expired' WHERE id=?", p.id);
+    return rows;
+  });
+  for (const p of topups) if (p.provider === 'stripe' && p.provider_session_id) sessions.push(p.provider_session_id);
   for (const s of sessions) payments.expireStripeSession(s);
-  return due.length;
+  return due.length + topups.length;
 }
 
 /** Customer abandons checkout: release the hold now. */
@@ -427,6 +507,7 @@ function abandonPayment(user, paymentRef) {
     const p = get('SELECT * FROM payments WHERE reference=? AND user_id=?', paymentRef, user.id);
     if (!p) fail(404, 'Payment not found');
     if (p.status !== 'pending') return null;
+    if (p.kind === 'wallet_topup') { run("UPDATE payments SET status='expired' WHERE id=?", p.id); return p; }
     return expireParticipant(p.participant_id, 'abandoned');
   });
   if (pay && pay.provider === 'stripe' && pay.provider_session_id) payments.expireStripeSession(pay.provider_session_id);
@@ -640,5 +721,5 @@ function myBookings(userId) {
 module.exports = {
   daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
   expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
-  updateReservationMeta, blockSlot, checkLoyalty, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+  updateReservationMeta, blockSlot, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
 };
