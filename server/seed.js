@@ -7,31 +7,32 @@ const C = require('./lib/corporate');
 const AC = require('./lib/access');
 const { localDate, addDays, localToUtc, reference, splitCents, vatSplit } = require('./lib/util');
 
-// Company packages: fixed weekly sessions of 2 hours at €40 per hour excl. VAT (a month = 4 weeks).
+// Company packages: fixed weekly sessions of 2 hours at €40 per hour excl. VAT (a month = 4 weeks),
+// with a package discount for the bigger packages (Silver 5%, Gold Experience 10%).
 // monthly_price_cents is stored incl. 21% VAT, like every other price; the site shows it excl. VAT.
 const PACKAGES = [
-  { code: 'BRONZE', name: 'Bronze', days_per_week: 1, session_hours: 2, reference_hourly_cents: 4000, employee_discount_bp: 0, sort: 1, description: '1 fixed session of 2 hours per week for your team.' },
-  { code: 'SILVER', name: 'Silver', days_per_week: 3, session_hours: 2, reference_hourly_cents: 4000, employee_discount_bp: 0, sort: 2, description: '3 days per week, a fixed session of 2 hours each day.' },
-  { code: 'GOLD', name: 'Gold Experience', days_per_week: 5, session_hours: 2, reference_hourly_cents: 4000, employee_discount_bp: 1500, sort: 3, description: '5 days per week, a fixed session of 2 hours each day, plus a 15% employee discount code on individual bookings.' },
-].map((p) => ({ ...p, hours_per_week: p.days_per_week * p.session_hours, monthly_price_cents: Math.round(p.days_per_week * p.session_hours * 4 * p.reference_hourly_cents * 1.21) }));
+  { code: 'BRONZE', name: 'Bronze', days_per_week: 1, session_hours: 2, reference_hourly_cents: 4000, package_discount_bp: 0, employee_discount_bp: 0, sort: 1, description: '1 fixed session of 2 hours per week for your team.' },
+  { code: 'SILVER', name: 'Silver', days_per_week: 3, session_hours: 2, reference_hourly_cents: 4000, package_discount_bp: 500, employee_discount_bp: 0, sort: 2, description: '3 days per week, a fixed session of 2 hours each day, with 5% package discount.' },
+  { code: 'GOLD', name: 'Gold Experience', days_per_week: 5, session_hours: 2, reference_hourly_cents: 4000, package_discount_bp: 1000, employee_discount_bp: 1500, sort: 3, description: '5 days per week, a fixed session of 2 hours each day, with 10% package discount, plus a 15% employee discount code on individual bookings.' },
+].map((p) => ({ ...p, hours_per_week: p.days_per_week * p.session_hours, monthly_price_cents: Math.round(p.days_per_week * p.session_hours * 4 * p.reference_hourly_cents * (1 - p.package_discount_bp / 10000) * 1.21) }));
 const OLD_CODES = { SILVER: 'PLATINUM', GOLD: 'ELITE' };
 
 function seedBase() {
   A.seedRoles();
   S.ensureDefaults();
   // one-time switch of the old Bronze / Platinum / Elite packages to Bronze / Silver / Gold Experience (accounts keep their package)
-  const migrate = !get("SELECT 1 FROM settings WHERE key='_migration_packages_v2'");
+  const migrate = !get("SELECT 1 FROM settings WHERE key='_migration_packages_v3'");
   for (const p of PACKAGES) {
     const cur = get('SELECT id FROM corporate_packages WHERE code=?', p.code) || (OLD_CODES[p.code] && get('SELECT id FROM corporate_packages WHERE code=?', OLD_CODES[p.code]));
     if (!cur) {
-      insert(`INSERT INTO corporate_packages (code, name, monthly_price_cents, hours_per_week, days_per_week, session_hours, reference_hourly_cents, employee_discount_bp, description, active, sort)
-        VALUES (?,?,?,?,?,?,?,?,?,1,?)`, p.code, p.name, p.monthly_price_cents, p.hours_per_week, p.days_per_week, p.session_hours, p.reference_hourly_cents, p.employee_discount_bp, p.description, p.sort);
+      insert(`INSERT INTO corporate_packages (code, name, monthly_price_cents, hours_per_week, days_per_week, session_hours, reference_hourly_cents, package_discount_bp, employee_discount_bp, description, active, sort)
+        VALUES (?,?,?,?,?,?,?,?,?,?,1,?)`, p.code, p.name, p.monthly_price_cents, p.hours_per_week, p.days_per_week, p.session_hours, p.reference_hourly_cents, p.package_discount_bp, p.employee_discount_bp, p.description, p.sort);
     } else if (migrate) {
-      run(`UPDATE corporate_packages SET code=?, name=?, monthly_price_cents=?, hours_per_week=?, days_per_week=?, session_hours=?, reference_hourly_cents=?, employee_discount_bp=?, description=?, sort=? WHERE id=?`,
-        p.code, p.name, p.monthly_price_cents, p.hours_per_week, p.days_per_week, p.session_hours, p.reference_hourly_cents, p.employee_discount_bp, p.description, p.sort, cur.id);
+      run(`UPDATE corporate_packages SET code=?, name=?, monthly_price_cents=?, hours_per_week=?, days_per_week=?, session_hours=?, reference_hourly_cents=?, package_discount_bp=?, employee_discount_bp=?, description=?, sort=? WHERE id=?`,
+        p.code, p.name, p.monthly_price_cents, p.hours_per_week, p.days_per_week, p.session_hours, p.reference_hourly_cents, p.package_discount_bp, p.employee_discount_bp, p.description, p.sort, cur.id);
     }
   }
-  if (migrate) run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_packages_v2', '1', Date.now());
+  if (migrate) run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_packages_v3', '1', Date.now());
   if (!get("SELECT 1 FROM users WHERE role='admin'")) {
     const now = Date.now();
     const id = insert('INSERT INTO users (email, password_hash, role, email_verified_at, created_at, updated_at) VALUES (?,?,?,?,?,?)',

@@ -317,6 +317,9 @@ test('corporate: company hours are fixed sessions, ELITE employee code', async (
   const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
   const bronze = pk.find((p) => p.code === 'BRONZE'); const elite = pk.find((p) => p.code === 'GOLD');
   assert.equal(bronze.monthly_price_cents, 38720, 'Bronze: 1 x 2 h x 4 weeks x €40 excl. VAT = €320 + 21% VAT'); assert.equal(bronze.days_per_week, 1); assert.equal(elite.hours_per_week, 10);
+  const silver = pk.find((p) => p.code === 'SILVER');
+  assert.equal(silver.monthly_price_cents, Math.round(6 * 4 * 4000 * 0.95 * 1.21), 'Silver: 5% package discount -> €912 excl. VAT');
+  assert.equal(elite.monthly_price_cents, Math.round(10 * 4 * 4000 * 0.9 * 1.21), 'Gold Experience: 10% package discount -> €1,440 excl. VAT');
   const emp = await newCustomer('Pat', 'pat@corp.example');
   r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Acme NV', billing_email: 'billing@corp.example', package_id: bronze.id, admin_email: 'pat@corp.example' });
   assert.equal(r.status, 201);

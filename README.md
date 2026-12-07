@@ -81,10 +81,10 @@ The week and month ratings of the goals panel use the same figure. The VAT overv
 | Package | Fixed sessions | Hours / week | Per month (4 weeks) excl. VAT | incl. 21% VAT |
 |---|---|---|---|---|
 | Bronze | 1 day × 2 h | 2 | €320 | €387.20 |
-| Silver | 3 days × 2 h | 6 | €960 | €1,161.60 |
-| Gold Experience | 5 days × 2 h (+15% employee code) | 10 | €1,600 | €1,936 |
+| Silver | 3 days × 2 h, 5% package discount (€38/h) | 6 | €912 | €1,103.52 |
+| Gold Experience | 5 days × 2 h, 10% package discount (€36/h), +15% employee code | 10 | €1,440 | €1,742.40 |
 
-All at €40 per hour excl. VAT. In Bedrijven → Pakketten the owner sets days per week, hours per session and the hourly price excl. VAT; the monthly price is worked out from them. The planner allows at most that many days, with one unbroken session per day (e.g. 10:00 – 12:00); the server checks the same. Existing databases are switched once from the old Bronze / Platinum / Elite packages (accounts keep their package; invoices already made keep their amount).
+All at €40 per hour excl. VAT before the package discount. In Bedrijven → Pakketten the owner sets days per week, hours per session, the hourly price excl. VAT and the package discount %; the monthly price is worked out from them. The planner allows at most that many days, with one unbroken session per day (e.g. 10:00 – 12:00); the server checks the same. Existing databases are switched once from the old Bronze / Platinum / Elite packages (accounts keep their package; invoices already made keep their amount).
 
 ## Opening hours
 

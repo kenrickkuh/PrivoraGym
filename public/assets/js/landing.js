@@ -44,13 +44,14 @@ if (cfg) {
   // packages
   $('#packages').innerHTML = cfg.packages.map((p, i) => `
     <article class="card pkg reveal ${i === cfg.packages.length - 1 ? 'featured' : ''}">
-      <div class="row between"><span class="pkg-name">${esc(p.name.toUpperCase())}</span>${i === cfg.packages.length - 1 ? '<span class="badge badge-gold">Most complete</span>' : ''}</div>
+      <div class="row between"><span class="pkg-name">${esc(p.name.toUpperCase())}</span>${i === cfg.packages.length - 1 ? '<span class="badge badge-gold">Most complete</span>' : p.package_discount_bp ? `<span class="badge">−${p.package_discount_bp / 100}%</span>` : ''}</div>
       <div><span class="pkg-price">${eur(Math.round(p.monthly_price_cents * 10000 / 12100), { round: true })}</span><span class="muted"> / month excl. VAT</span></div>
       <p class="muted small" style="margin:0">${esc(p.description || '')}</p>
       <ul>
         ${p.days_per_week ? `<li><span class="muted">Days per week</span><span>${p.days_per_week}</span></li><li><span class="muted">Fixed session</span><span>${p.session_hours} <span>hours</span></span></li>` : ''}
         <li><span class="muted">Hours per week</span><span>${p.hours_per_week}</span></li>
-        <li><span class="muted">Price per hour</span><span>${eur(p.reference_hourly_cents, { round: true })} <span>excl. VAT</span></span></li>
+        ${p.package_discount_bp ? `<li><span class="muted">Package discount</span><span class="gold">${p.package_discount_bp / 100}%</span></li>` : ''}
+        <li><span class="muted">Price per hour</span><span>${p.package_discount_bp ? `<s class="muted">${eur(p.reference_hourly_cents, { round: true })}</s> ` : ''}${eur(Math.round(p.reference_hourly_cents * (1 - (p.package_discount_bp || 0) / 10000)), { round: true })} <span>excl. VAT</span></span></li>
         <li><span class="muted">Employee discount</span><span>${p.employee_discount_bp ? `${p.employee_discount_bp / 100}% on individual bookings` : '—'}</span></li>
       </ul>
     </article>`).join('');
@@ -85,7 +86,7 @@ const faqs = [
   ['Is there staff on site?', 'Privora is a self-service facility without permanent staff. The space is monitored for safety, and you can reach us by phone during opening hours.'],
   ['How does paying work?', `You top up your personal Privora wallet${cfg?.wallet ? ` (from ${eur(cfg.wallet.min_topup_cents)})` : ''} through Stripe — cards, Apple Pay, Google Pay and Bancontact where available. Every booking is then paid instantly from your balance, with its own VAT receipt. Refunds and price drops in open sessions go straight back to your wallet. Company employees can book with corporate credits.`],
   ['Do I need to download an app?', 'No. Privora works in any browser, and you can install it on your iPhone or Android home screen in seconds — no app store required.'],
-  ['Do you offer corporate packages?', 'Yes — Bronze (1 fixed session of 2 hours a week), Silver (3 days × 2 hours) and Gold Experience (5 days × 2 hours), at €40 per hour excl. VAT, with a company dashboard, a shared door code and (Gold Experience) an employee discount code.'],
+  ['Do you offer corporate packages?', 'Yes — Bronze (1 fixed session of 2 hours a week), Silver (3 days × 2 hours) and Gold Experience (5 days × 2 hours), at €40 per hour excl. VAT with 5% (Silver) or 10% (Gold Experience) package discount, with a company dashboard, a shared door code and (Gold Experience) an employee discount code.'],
 ];
 $('#faqList').innerHTML = faqs.map(([q, a]) => `<details><summary>${esc(q)}</summary><div class="ans">${esc(a)}</div></details>`).join('');
 

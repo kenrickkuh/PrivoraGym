@@ -350,7 +350,8 @@ async function overview() {
 const hmM = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 /** Package prices are stored incl. VAT; companies are shown prices excl. VAT. */
 const exVat = (c) => Math.round((c * 10000) / 12100);
-const pkgShape = (x) => (x.days_per_week && x.session_hours ? `${x.days_per_week} ${x.days_per_week === 1 ? 'dag' : 'dagen'} × ${nlNum(x.session_hours)} u per week` : `${nlNum(x.hours_per_week)} u per week`);
+const pkgBase = (x) => (x.days_per_week && x.session_hours ? `${x.days_per_week} ${x.days_per_week === 1 ? 'dag' : 'dagen'} × ${nlNum(x.session_hours)} u per week` : `${nlNum(x.hours_per_week)} u per week`);
+const pkgShape = (x) => pkgBase(x) + (x.package_discount_bp ? ` · ${nlNum(x.package_discount_bp / 100)}% korting` : '');
 const tRange = (t, mins = 60) => { const m = (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + mins) % 1440; return `${t} – ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const WD = { mon: 'maandag', tue: 'dinsdag', wed: 'woensdag', thu: 'donderdag', fri: 'vrijdag', sat: 'zaterdag', sun: 'zondag' };
 const companySelect = (companies, sel = '') => `<label class="field"><span>Voor wie</span><select class="input" name="corporate_account_id">
@@ -757,8 +758,9 @@ async function corporate() {
   view.innerHTML = `<div class="panel-title" style="margin-bottom:12px">Packages</div>
     <div class="grid grid-3">${p.packages.map((x) => `<form class="card stack" data-pkg="${x.id}" style="--gap:10px"><div class="row between"><b style="letter-spacing:.3em;font-weight:500" class="gold">${esc(x.name.toUpperCase())}</b>${x.active ? statusB('active') : '<span class="badge">inactive</span>'}</div>
       <div class="grid grid-2" style="gap:8px"><label class="field"><span>Dagen per week</span><input class="input" name="days_per_week" type="number" min="1" max="7" step="1" value="${x.days_per_week || ''}"></label><label class="field"><span>Uren per sessie</span><input class="input" name="session_hours" type="number" min="0.5" step="0.5" value="${x.session_hours || ''}"></label>
-      <label class="field"><span>Prijs per uur € (excl. btw)</span><input class="input" name="reference_hourly" type="number" step="0.01" value="${x.reference_hourly_cents / 100}"></label><label class="field"><span>Kortingscode werknemers %</span><input class="input" name="employee_discount_percent" type="number" value="${x.employee_discount_bp / 100}"></label></div>
-      <div class="pkg-sum"><div><span class="muted tiny eyebrow">Per maand (4 weken)</span><b class="gold">${eur(exVat(x.monthly_price_cents))}</b><span class="muted tiny">excl. btw · ${eur(x.monthly_price_cents)} incl. btw</span></div><div class="muted tiny">${pkgShape(x)} = ${nlNum(x.hours_per_week)} u/week</div></div>
+      <label class="field"><span>€ per uur excl. btw</span><input class="input" name="reference_hourly" type="number" step="0.01" value="${x.reference_hourly_cents / 100}"></label><label class="field"><span>Pakketkorting %</span><input class="input" name="package_discount_percent" type="number" min="0" max="99" step="0.5" value="${(x.package_discount_bp || 0) / 100}"></label>
+      <label class="field"><span>Werknemerscode %</span><input class="input" name="employee_discount_percent" type="number" value="${x.employee_discount_bp / 100}"></label></div>
+      <div class="pkg-sum"><div><span class="muted tiny eyebrow">Per maand (4 weken)</span><b class="gold">${eur(exVat(x.monthly_price_cents))}</b><span class="muted tiny">excl. btw · ${eur(x.monthly_price_cents)} incl. btw</span></div><div class="muted tiny">${pkgBase(x)} = ${nlNum(x.hours_per_week)} u/week${x.package_discount_bp ? ` · ${nlNum(x.package_discount_bp / 100)}% pakketkorting = ${eur(Math.round(x.reference_hourly_cents * (1 - x.package_discount_bp / 10000)))} per uur excl. btw` : ''}</div></div>
       <label class="field"><span>Description</span><input class="input" name="description" value="${esc(x.description || '')}"></label>
       <div class="row between"><label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}><i></i></span>Active</label><button class="btn btn-ghost btn-sm">Save</button></div></form>`).join('')}</div>
     <div class="panel-title" style="margin:30px 0 12px">Accounts</div>

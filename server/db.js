@@ -403,6 +403,7 @@ if (!invCols.includes('reminder_sent_at')) db.exec('ALTER TABLE corporate_invoic
 const pkgCols = db.prepare('PRAGMA table_info(corporate_packages)').all().map((c) => c.name);
 if (!pkgCols.includes('days_per_week')) db.exec('ALTER TABLE corporate_packages ADD COLUMN days_per_week INTEGER');
 if (!pkgCols.includes('session_hours')) db.exec('ALTER TABLE corporate_packages ADD COLUMN session_hours REAL');
+if (!pkgCols.includes('package_discount_bp')) db.exec('ALTER TABLE corporate_packages ADD COLUMN package_discount_bp INTEGER NOT NULL DEFAULT 0');
 if (!db.prepare('PRAGMA table_info(access_events)').all().some((c) => c.name === 'corporate_account_id')) db.exec('ALTER TABLE access_events ADD COLUMN corporate_account_id INTEGER');
 db.exec(`CREATE TABLE IF NOT EXISTS recurring_blocks (
   id INTEGER PRIMARY KEY,

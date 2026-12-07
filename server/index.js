@@ -80,7 +80,7 @@ app.get('/api/public/config', (req, res) => {
     opening_hours: S.getSetting('opening_hours'), cancellation: S.getSetting('cancellation'),
     loyalty: (({ enabled, bookings_required, window_days, discount_percent }) => ({ enabled, bookings_required, window_days, discount_percent }))(S.getSetting('loyalty')),
     business: S.getSetting('business'),
-    packages: all('SELECT code, name, monthly_price_cents, hours_per_week, days_per_week, session_hours, reference_hourly_cents, employee_discount_bp, description FROM corporate_packages WHERE active=1 ORDER BY sort'),
+    packages: all('SELECT code, name, monthly_price_cents, hours_per_week, days_per_week, session_hours, package_discount_bp, reference_hourly_cents, employee_discount_bp, description FROM corporate_packages WHERE active=1 ORDER BY sort'),
     payments: { provider: P.provider(), mode: config.paymentMode },
     wallet: S.getSetting('wallet'),
     access_reveal_minutes: S.getSetting('access').early_entry_minutes,

@@ -637,6 +637,7 @@ function packageInput(b) {
   if (b.reference_hourly != null) o.reference_hourly_cents = Math.round(Number(b.reference_hourly) * 100);
   if (b.days_per_week != null) { o.days_per_week = Math.round(Number(b.days_per_week)); if (!(o.days_per_week >= 1 && o.days_per_week <= 7)) fail(400, 'Kies 1 tot 7 dagen per week'); }
   if (b.session_hours != null) { o.session_hours = Number(b.session_hours); if (!(o.session_hours > 0 && o.session_hours <= 24)) fail(400, 'Ongeldige sessieduur'); }
+  if (b.package_discount_percent != null) { o.package_discount_bp = Math.round(Number(b.package_discount_percent) * 100); if (!(o.package_discount_bp >= 0 && o.package_discount_bp < 10000)) fail(400, 'Ongeldige pakketkorting'); }
   if (b.employee_discount_percent != null) { o.employee_discount_bp = Math.round(Number(b.employee_discount_percent) * 100); if (!(o.employee_discount_bp >= 0 && o.employee_discount_bp <= 10000)) fail(400, 'Invalid discount'); }
   if (b.description != null) o.description = clean(b.description, 500);
   if (b.active != null) o.active = b.active ? 1 : 0;
@@ -645,14 +646,15 @@ function packageInput(b) {
 }
 /**
  * A package with days per week and a session length is priced from them: hours per week = days × hours,
- * monthly price = hours per week × 4 weeks × hourly price excl. VAT, stored incl. VAT like every price.
+ * monthly price = hours per week × 4 weeks × hourly price excl. VAT − package discount, stored incl. VAT like every price.
  */
 function pricePackage(id) {
   const p = get('SELECT * FROM corporate_packages WHERE id=?', id);
   if (!p || !p.days_per_week || !p.session_hours) return;
   const bp = S.getSetting('pricing').vat_rate_bp;
   const h = p.days_per_week * p.session_hours;
-  run('UPDATE corporate_packages SET hours_per_week=?, monthly_price_cents=? WHERE id=?', h, Math.round((h * 4 * p.reference_hourly_cents * (10000 + bp)) / 10000), id);
+  const net = h * 4 * p.reference_hourly_cents * (1 - (p.package_discount_bp || 0) / 10000);
+  run('UPDATE corporate_packages SET hours_per_week=?, monthly_price_cents=? WHERE id=?', h, Math.round((net * (10000 + bp)) / 10000), id);
 }
 r.post('/corporate/packages', wrap(async (req, res) => {
   const o = packageInput(req.body || {});
@@ -660,7 +662,7 @@ r.post('/corporate/packages', wrap(async (req, res) => {
   for (const k of ['name', 'code', 'monthly_price_cents', 'hours_per_week']) if (o[k] == null) fail(400, `${k} is required`);
   const id = insert(`INSERT INTO corporate_packages (code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description, active, sort)
     VALUES (?,?,?,?,?,?,?,?,?)`, o.code, o.name, o.monthly_price_cents, o.hours_per_week, o.reference_hourly_cents || 0, o.employee_discount_bp || 0, o.description || null, o.active ?? 1, o.sort || 0);
-  if (o.days_per_week && o.session_hours) { run('UPDATE corporate_packages SET days_per_week=?, session_hours=? WHERE id=?', o.days_per_week, o.session_hours, id); pricePackage(id); }
+  if (o.days_per_week && o.session_hours) { run('UPDATE corporate_packages SET days_per_week=?, session_hours=?, package_discount_bp=? WHERE id=?', o.days_per_week, o.session_hours, o.package_discount_bp || 0, id); pricePackage(id); }
   res.status(201).json({ id });
 }));
 r.patch('/corporate/packages/:id', wrap(async (req, res) => {
