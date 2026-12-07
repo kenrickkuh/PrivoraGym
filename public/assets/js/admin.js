@@ -48,7 +48,7 @@ function goalsPanel(G) {
         const i = G.weeks.indexOf(w);
         return `<button class="hist-row" data-w="${i}"><span class="hist-when">${w.current ? 'Deze week' : range(w)}</span>${miniTrack(w.net_cents, G.steps, 'week_cents')}<span class="hist-amt">${e0(w.net_cents)}</span>${ratingB(w.rating, w.current)}</button>`;
       }).join('')}</div></div>
-      <div><div class="goals-eyebrow">Maanden</div><div class="hist-list">${G.months.slice().reverse().map((m) => `<div class="hist-row"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</div>`).join('')}</div>
+      <div><div class="goals-eyebrow">Maanden</div><div class="hist-list" id="monthList">${G.months.slice().reverse().map((m) => `<button class="hist-row" data-m="${G.months.indexOf(m)}"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</button>`).join('')}</div>
         <div class="rt-legend">
           ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
         </div></div>
@@ -56,42 +56,57 @@ function goalsPanel(G) {
     <p class="muted tiny" style="margin:16px 0 0">Omzet excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in), na kortingen en terugbetalingen, open sessies één keer, plus betaalde bedrijfsfacturen — op de dag dat het geld binnenkomt. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
   </div>`;
 }
-function drawGoalWeek(G, i) {
+let goalKind = 'week';
+/** Detail of one week or one month: amount, rating, the four steps on a track, achieved / not achieved per step. */
+function drawGoalPeriod(G, kind, i) {
   const el = $('#goalWeek'); if (!el) return;
-  const w = G.weeks[i]; const S = G.steps; const top = S[S.length - 1].week_cents;
+  goalKind = kind;
+  const list = kind === 'week' ? G.weeks : G.months; const unit = kind === 'week' ? 'week_cents' : 'month_cents';
+  const per = kind === 'week' ? 'per week' : 'per maand';
+  const w = list[i]; const S = G.steps; const top = S[S.length - 1][unit];
   const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
-  const v = w.net_cents; const next = S.find((x) => v < x.week_cents);
-  el.innerHTML = `<div class="goals-top">
+  const v = w.net_cents; const next = S.find((x) => v < x[unit]);
+  const title = kind === 'week' ? range(w) : `<span style="text-transform:capitalize">${monthName(w)}</span>`;
+  const label = w.current ? (kind === 'week' ? 'Deze week' : 'Deze maand') : (kind === 'week' ? 'Week' : 'Maand');
+  const thisPer = kind === 'week' ? 'deze week' : 'deze maand';
+  const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}</span></div>`;
+  el.innerHTML = `<div class="period-toggle" role="tablist"><button data-k="week" class="${kind === 'week' ? 'on' : ''}">Week</button><button data-k="month" class="${kind === 'month' ? 'on' : ''}">Maand</button></div>
+    <div class="goals-top">
     <div class="goals-now">
-      <div class="week-nav"><button class="icon-btn" id="wPrev" ${i === 0 ? 'disabled' : ''} aria-label="Vorige week">${icon('back', 16)}</button>
-        <div><div class="goals-eyebrow">${w.current ? 'Deze week' : 'Week'}</div><div class="week-range">${range(w)}</div></div>
-        <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende week" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
+      <div class="week-nav"><button class="icon-btn" id="wPrev" ${i === 0 ? 'disabled' : ''} aria-label="Vorige">${icon('back', 16)}</button>
+        <div><div class="goals-eyebrow">${label}</div><div class="week-range">${title}</div></div>
+        <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
       <div class="goals-big"><span class="display">${e0(v)}</span>${ratingB(w.rating, w.current)}</div>
       <div class="muted small">omzet excl. btw · ${e0(w.gross_cents)} incl. btw · ${nlNum(w.hours)} u verhuurd</div>
-      ${w.current ? `<div class="goals-next">${next ? `Volgende stap: <b>${next.label}</b> — nog ${e0(next.week_cents - v)} deze week` : '<b>Ultiem doel gehaald deze week.</b>'}</div>` : ''}
+      ${w.current ? `<div class="goals-next">${next ? `Volgende stap: <b>${next.label}</b> — nog ${e0(next[unit] - v)} ${thisPer}` : `<b>Ultiem doel gehaald ${thisPer}.</b>`}</div>` : ''}
     </div>
     <div class="goals-scale">
-      <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map((x) => `<div class="gl ${v >= x.week_cents ? 'hit' : ''}" style="left:${pos(x.week_cents)}"><b>${e0(x.week_cents)}</b><span>${x.label}</span></div>`).join('')}</div>
-      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${S.map((x) => `<span class="mk ${v >= x.week_cents ? 'hit' : ''}" style="left:${pos(x.week_cents)}"></span>`).join('')}</div>
-      <div class="goals-labels below">${S.filter((x, k) => k % 2 === 1).map((x) => `<div class="gl ${v >= x.week_cents ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x.week_cents)}"><b>${e0(x.week_cents)}</b><span>${x.label}</span></div>`).join('')}</div>
-      <div class="goals-axis"><span>€ 0</span><span>per week, excl. btw</span></div>
+      <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map(lbl).join('')}</div>
+      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${S.map((x) => `<span class="mk ${v >= x[unit] ? 'hit' : ''}" style="left:${pos(x[unit])}"></span>`).join('')}</div>
+      <div class="goals-labels below">${S.filter((x, k) => k % 2 === 1).map(lbl).join('')}</div>
+      <div class="goals-axis"><span>€ 0</span><span>${per}, excl. btw</span></div>
     </div></div>
     <div class="goal-tiles">${S.map((x, k) => {
-      const ok = v >= x.week_cents; const p = Math.min(1, v / x.week_cents);
+      const ok = v >= x[unit]; const p = Math.min(1, v / x[unit]);
+      const other = kind === 'week' ? `${e0(x.month_cents)} per maand` : `${e0(x.week_cents)} per week`;
       return `<div class="goal-tile ${ok ? 'ok' : w.current ? '' : 'miss'}">
         <div class="row between"><span class="goal-name">${k + 1}. ${x.label}</span>${ok ? `<span class="badge badge-ok">${icon('check', 12)} Gehaald</span>` : w.current ? `<span class="muted tiny">${Math.round(p * 100)}%</span>` : '<span class="badge badge-err">Niet gehaald</span>'}</div>
-        <div class="goal-need"><b>${e0(x.week_cents)}</b> <span class="muted">per week</span></div>
+        <div class="goal-need"><b>${e0(x[unit])}</b> <span class="muted">${per}</span></div>
         <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
-        <div class="muted tiny">${e0(x.month_cents)} per maand · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
-        ${!ok && w.current ? `<div class="tiny" style="margin-top:4px">Nog ${e0(x.week_cents - v)} deze week</div>` : ''}</div>`;
+        <div class="muted tiny">${other} · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
+        ${!ok && w.current ? `<div class="tiny" style="margin-top:4px">Nog ${e0(x[unit] - v)} ${thisPer}</div>` : ''}</div>`;
     }).join('')}</div>`;
-  $('#wPrev').onclick = () => drawGoalWeek(G, i - 1);
-  $('#wNext').onclick = () => drawGoalWeek(G, i + 1);
-  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', +b.dataset.w === i));
+  $('#wPrev').onclick = () => drawGoalPeriod(G, kind, i - 1);
+  $('#wNext').onclick = () => drawGoalPeriod(G, kind, i + 1);
+  el.querySelectorAll('.period-toggle button').forEach((b) => b.onclick = () => { const k = b.dataset.k; drawGoalPeriod(G, k, (k === 'week' ? G.weeks : G.months).length - 1); });
+  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'week' && +b.dataset.w === i));
+  document.querySelectorAll('#monthList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'month' && +b.dataset.m === i));
 }
 function initGoals(G) {
-  drawGoalWeek(G, G.weeks.length - 1);
-  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.onclick = () => { drawGoalWeek(G, +b.dataset.w); $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  drawGoalPeriod(G, 'week', G.weeks.length - 1);
+  const jump = () => $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.onclick = () => { drawGoalPeriod(G, 'week', +b.dataset.w); jump(); });
+  document.querySelectorAll('#monthList .hist-row').forEach((b) => b.onclick = () => { drawGoalPeriod(G, 'month', +b.dataset.m); jump(); });
 }
 const pctf = (x) => `${Math.round(x * 100)}%`;
 const hrs = (m) => `${(m / 60).toLocaleString('en', { maximumFractionDigits: 1 })} h`;

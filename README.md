@@ -62,7 +62,7 @@ The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT*
 3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
 4. 10 rented hours per day (ultimate goal)
 
-Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. Previous weeks can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €4.400), Break-even (≥ €2.500), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
+Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €4.400), Break-even (≥ €2.500), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
 
 **Caching:** HTML, CSS and JS are served with `Cache-Control: no-cache` (ETag revalidation) and the service worker fetches code network-first, so a deploy never shows new pages with old styles.
 
