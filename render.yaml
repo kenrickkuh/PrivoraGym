@@ -1,0 +1,24 @@
+# One-click test deployment on Render (render.com → New → Blueprint).
+# Free plan: the app sleeps after ~15 min without visitors and its database is reset on each restart.
+# That is fine for testing; for production use a paid plan with a persistent disk.
+services:
+  - type: web
+    name: privora-test
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: node server/index.js
+    healthCheckPath: /api/public/config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: ALLOW_TEST_PAYMENTS
+        value: "true"
+      - key: SAMPLE_DATA
+        value: "true"
+      - key: ADMIN_EMAIL
+        value: admin@privora.be
+      - key: ADMIN_PASSWORD
+        generateValue: true

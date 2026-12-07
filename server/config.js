@@ -17,7 +17,7 @@ const isProd = env.NODE_ENV === 'production';
 const config = {
   isProd,
   port: Number(env.PORT || 3000),
-  appUrl: (env.APP_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
+  appUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
   dbPath: env.DB_PATH || path.join(__dirname, '..', 'data', 'privora.db'),
   uploadsDir: env.UPLOADS_DIR || path.join(__dirname, '..', 'data', 'uploads'),
   timezone: env.TIMEZONE || 'Europe/Brussels',
