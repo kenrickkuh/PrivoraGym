@@ -83,7 +83,7 @@ app.get('/api/public/config', (req, res) => {
     packages: all('SELECT code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description FROM corporate_packages WHERE active=1 ORDER BY sort'),
     payments: { provider: P.provider(), mode: config.paymentMode },
     email_mode: emailMode(),
-    dev: !config.isProd,
+    dev: config.devTools,
   });
 });
 app.post('/api/public/contact', A.rateLimit('contact', 5, 3600e3), (req, res, next) => {

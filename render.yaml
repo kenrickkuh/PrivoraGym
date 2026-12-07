@@ -16,6 +16,8 @@ services:
         value: "22"
       - key: ALLOW_TEST_PAYMENTS
         value: "true"
+      - key: SHOW_DEV_OUTBOX
+        value: "true"
       - key: SAMPLE_DATA
         value: "true"
       - key: ADMIN_EMAIL

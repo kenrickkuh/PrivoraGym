@@ -121,12 +121,12 @@ r.post('/accept-invite', A.requireAuth, wrap(async (req, res) => {
 
 /** Development helper: when SMTP is not configured, let a signed-in user read their own logged emails. */
 r.get('/dev-outbox', A.requireAuth, (req, res) => {
-  if (config.isProd || emailMode() !== 'log') return res.status(404).json({ error: 'Not available' });
+  if (!config.devTools || emailMode() !== 'log') return res.status(404).json({ error: 'Not available' });
   res.json({ notice: 'Development only — SMTP is not configured, so emails are stored instead of sent.', emails: all('SELECT id, template, subject, body_text, body_html, created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 20', req.user.id) });
 });
 // Unauthenticated variant for reset/verify links during development (by email, dev only).
 r.post('/dev-outbox', (req, res) => {
-  if (config.isProd || emailMode() !== 'log') return res.status(404).json({ error: 'Not available' });
+  if (!config.devTools || emailMode() !== 'log') return res.status(404).json({ error: 'Not available' });
   const u = get('SELECT id FROM users WHERE email=?', clean(req.body?.email, 200));
   res.json({ notice: 'Development only — SMTP is not configured.', emails: u ? all('SELECT id, template, subject, body_text, created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 10', u.id) : [] });
 });

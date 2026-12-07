@@ -16,6 +16,8 @@ const isProd = env.NODE_ENV === 'production';
 
 const config = {
   isProd,
+  // Shows stored emails (verification/reset links) in the app when SMTP is not configured. Never enable on the real live site.
+  devTools: !isProd || env.SHOW_DEV_OUTBOX === 'true',
   port: Number(env.PORT || 3000),
   appUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
   dbPath: env.DB_PATH || path.join(__dirname, '..', 'data', 'privora.db'),
