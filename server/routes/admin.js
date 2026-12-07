@@ -602,6 +602,8 @@ r.patch('/corporate/accounts/:id', wrap(async (req, res) => {
   if (['active', 'paused', 'cancelled'].includes(b.status)) o.status = b.status;
   if (b.auto_renew != null) o.auto_renew = b.auto_renew ? 1 : 0;
   const keys = Object.keys(o);
+  const was = get('SELECT status FROM corporate_accounts WHERE id=?', id);
+  if (!was) fail(404, 'Not found');
   tx(() => {
     if (keys.length) run(`UPDATE corporate_accounts SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => o[k]), id);
     if (o.package_id) {
@@ -612,7 +614,10 @@ r.patch('/corporate/accounts/:id', wrap(async (req, res) => {
     C.syncEmployeeCode(id);
   });
   audit(req.user.id, 'admin.update_corporate', 'corporate_account', id, o);
-  res.json({ ok: true });
+  // cancelled (opgezegd): the fixed company hours leave the calendar; reactivating means planning them again
+  const released = o.status === 'cancelled' && was.status !== 'cancelled' ? B.releaseCompany(req.user, id) : null;
+  if (o.status && o.status !== 'cancelled' && was.status === 'cancelled') B.materializeRecurring();
+  res.json({ ok: true, freed: released ? released.freed : 0 });
 }));
 r.post('/corporate/accounts/:id/invite', wrap(async (req, res) => res.json(inviteEmployee(Number(req.params.id), req.body?.email, req.body?.role === 'admin' ? 'admin' : 'employee'))));
 r.post('/corporate/accounts/:id/employees/:eid/remove', wrap(async (req, res) => { removeEmployee(Number(req.params.id), Number(req.params.eid), req.user.id); res.json({ ok: true }); }));

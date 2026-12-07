@@ -661,6 +661,7 @@ function blockMany(actor, { start_ats, notes, corporate_account_id }) {
 }
 function unblockMany(actor, ids) {
   if (!Array.isArray(ids) || !ids.length) fail(400, 'Choose at least one time slot');
+  if (ids.some((id) => get("SELECT 1 FROM reservations WHERE id=? AND type='blocked' AND corporate_account_id IS NOT NULL", Number(id)))) fail(409, 'Fixed company hours stay in the calendar until the company cancels. Change them via the company planner (Vaste uren wijzigen).', 'company_fixed');
   return tx(() => {
     let n = 0;
     for (const id of ids.map(Number)) n += run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE id=? AND type='blocked' AND status='confirmed' AND start_at > ?", Date.now(), Date.now(), id, Date.now()).changes;
@@ -691,14 +692,18 @@ function blockRange(actor, { date, from, to, notes, corporate_account_id }) {
  * availability check already respects it. An occurrence the owner removes stays removed (it is never recreated);
  * occurrences that clash with an existing booking are skipped and reported.
  */
+const COMPANY_AHEAD_DAYS = 365;
 function materializeRecurring(ruleId = null, now = Date.now()) {
   const horizon = getSetting('booking').horizon_days;
-  const rules = all(`SELECT * FROM recurring_blocks WHERE active=1 ${ruleId ? 'AND id=?' : ''}`, ...(ruleId ? [ruleId] : []));
+  const rules = all(`SELECT * FROM recurring_blocks b WHERE active=1 ${ruleId ? 'AND id=?' : ''}
+    AND (corporate_account_id IS NULL OR EXISTS (SELECT 1 FROM corporate_accounts a WHERE a.id=b.corporate_account_id AND a.status != 'cancelled'))`, ...(ruleId ? [ruleId] : []));
   const result = { created: 0, conflicts: [] };
   const today = localDate(now);
   for (const rule of rules) {
     tx(() => {
-      for (let i = 0; i <= horizon + 1; i++) {
+      // fixed company hours stand in the calendar a year ahead (until the company cancels); other rules up to the booking horizon
+      const ahead = rule.corporate_account_id ? Math.max(horizon, COMPANY_AHEAD_DAYS) : horizon;
+      for (let i = 0; i <= ahead + 1; i++) {
         const d = addDays(today, i);
         if (weekdayOf(d) !== rule.weekday || d < rule.valid_from || (rule.valid_until && d > rule.valid_until)) continue;
         for (const s of daySlots(d)) {
@@ -722,7 +727,8 @@ function createRecurring(actor, b) {
   if (!weekdays.length) fail(400, 'Choose at least one day');
   if (!/^\d{2}:\d{2}$/.test(b.start_time || '') || !/^\d{2}:\d{2}$/.test(b.end_time || '') || hm(b.end_time) <= hm(b.start_time)) fail(400, 'Choose a start and end time');
   const from = isDateStr(b.valid_from) ? b.valid_from : localDate(Date.now());
-  const until = isDateStr(b.valid_until) ? b.valid_until : null;
+  const cid0 = b.corporate_account_id ? Number(b.corporate_account_id) : null;
+  const until = isDateStr(b.valid_until) && !cid0 ? b.valid_until : null; // company hours have no end date: they run until the company cancels
   if (until && until < from) fail(400, 'The end date must be after the start date');
   const cid = assertCompany(b.corporate_account_id);
   const ids = weekdays.map((wd) => insert(`INSERT INTO recurring_blocks (corporate_account_id, weekday, start_time, end_time, valid_from, valid_until, note, active, created_by, created_at)
@@ -733,10 +739,11 @@ function createRecurring(actor, b) {
   return res;
 }
 /** Stop a rule and free its future occurrences (bookings made in them are not touched). */
-function deleteRecurring(actor, id) {
+function deleteRecurring(actor, id, { force = false } = {}) {
   return tx(() => {
     const rule = get('SELECT * FROM recurring_blocks WHERE id=?', id);
     if (!rule) fail(404, 'Not found');
+    if (rule.corporate_account_id && !force) fail(409, 'Fixed company hours stay in the calendar until the company cancels. Change them via the company planner (Vaste uren wijzigen).', 'company_fixed');
     run('UPDATE recurring_blocks SET active=0 WHERE id=?', id);
     const n = run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE recurring_id=? AND type='blocked' AND status='confirmed' AND start_at > ?", Date.now(), Date.now(), id, Date.now()).changes;
     audit(actor.id, 'admin.recurring_block_delete', 'recurring_block', id, { freed: n });
@@ -793,7 +800,7 @@ function saveCompanyPattern(actor, companyId, b = {}) {
   const stop = P.rules.filter((r) => !keep.includes(r));
   const covered = new Set(keep.flatMap((r) => slotsIn(r).map((s) => `${r.weekday} ${s.time}`)));
   const res = { created: 0, freed: 0, rules_added: 0, rules_stopped: stop.length, conflicts: [] };
-  for (const r of stop) res.freed += deleteRecurring(actor, r.id).freed;
+  for (const r of stop) res.freed += deleteRecurring(actor, r.id, { force: true }).freed;
   for (const d of P.days) {
     let cur = null;
     const flush = () => {
@@ -811,11 +818,20 @@ function saveCompanyPattern(actor, companyId, b = {}) {
   audit(actor.id, 'admin.company_pattern', 'corporate_account', companyId, { hours: want.size, added: res.rules_added, stopped: res.rules_stopped });
   return { ...res, pattern: companyPattern(companyId) };
 }
+/** A company cancelled: stop its fixed hours and free every future company block. */
+function releaseCompany(actor, companyId) {
+  let freed = 0;
+  for (const r of all('SELECT id FROM recurring_blocks WHERE corporate_account_id=? AND active=1', companyId)) freed += deleteRecurring(actor, r.id, { force: true }).freed;
+  freed += run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE corporate_account_id=? AND type='blocked' AND status='confirmed' AND start_at > ?", Date.now(), Date.now(), companyId, Date.now()).changes;
+  audit(actor?.id || null, 'admin.company_released', 'corporate_account', companyId, { freed });
+  return { freed };
+}
 /** Remove one blocked slot (frees the time again). */
 function unblock(actor, id) {
   return tx(() => {
     const r = get("SELECT * FROM reservations WHERE id=? AND type='blocked' AND status='confirmed'", id);
     if (!r) fail(404, 'Not found');
+    if (r.corporate_account_id) fail(409, 'Fixed company hours stay in the calendar until the company cancels. Change them via the company planner (Vaste uren wijzigen).', 'company_fixed');
     run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE id=?", Date.now(), Date.now(), id);
     audit(actor.id, 'admin.unblock', 'reservation', id, {});
   });
@@ -922,5 +938,5 @@ function myBookings(userId) {
 module.exports = {
   daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
   expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
-  updateReservationMeta, blockSlot, blockRange, blockMany, unblockMany, materializeRecurring, createRecurring, deleteRecurring, companyPattern, saveCompanyPattern, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+  updateReservationMeta, blockSlot, blockRange, blockMany, unblockMany, materializeRecurring, createRecurring, deleteRecurring, companyPattern, saveCompanyPattern, releaseCompany, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
 };

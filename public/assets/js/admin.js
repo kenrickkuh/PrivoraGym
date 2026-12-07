@@ -251,11 +251,12 @@ async function weekCalendar(_, q) {
     if (!x) return s.past ? '<div class="wc wc-past"></div>' : `<div class="wc wc-free" data-free="${s.start_at}" title="Vrij · klik of sleep om te selecteren"></div>`;
     if (x.type === 'blocked') {
       const lbl = x.company ? esc(x.company) : (x.notes && !['Blocked', 'Reserved for company'].includes(x.notes) ? esc(x.notes) : 'Geblokkeerd');
-      return `<div class="wc ${x.company ? 'wc-company' : 'wc-blocked'} ${s.past ? 'wc-pastx' : ''}" ${s.past ? '' : `data-blk="${x.id}"`} title="${x.company ? `Vaste sessie ${esc(x.company)}` : 'Geblokkeerd'}${x.notes ? ` · ${esc(x.notes)}` : ''}${x.recurring_id ? ' · vaste blokkering' : ''}">${x.recurring_id ? '<i class="wc-rep">↻</i>' : ''}<span>${lbl}</span></div>`;
+      if (x.company) return `<a class="wc wc-company ${s.past ? 'wc-pastx' : ''}" href="#/corporate/${x.corporate_account_id}/plan" title="Vaste uren ${esc(x.company)} · staat vast tot het bedrijf opzegt · klik om de vaste uren te wijzigen">${x.recurring_id ? '<i class="wc-rep">↻</i>' : ''}<span>${lbl}</span></a>`;
+      return `<div class="wc wc-blocked ${s.past ? 'wc-pastx' : ''}" ${s.past ? '' : `data-blk="${x.id}"`} title="Geblokkeerd${x.notes ? ` · ${esc(x.notes)}` : ''}${x.recurring_id ? ' · vaste blokkering' : ''}">${x.recurring_id ? '<i class="wc-rep">↻</i>' : ''}<span>${lbl}</span></div>`;
     }
     return `<a class="wc wc-${x.type} ${s.past ? 'wc-pastx' : ''}" href="#/bookings/${x.id}" title="${esc(x.host || x.reference)}"><span>${x.type === 'shared' ? `Open ${x.participants}/${x.capacity}` : esc((x.host || 'Privé').split(' ')[0])}</span></a>`;
   };
-  view.innerHTML = `<div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-private"></i>Privé</span><span><i class="lg wc-shared"></i>Open sessie</span><span><i class="lg wc-blocked"></i>Geblokkeerd</span><span><i class="lg wc-company"></i>Vaste bedrijfssessie</span><span class="muted">↻ = vaste blokkering · klik of sleep over vrije uren om te blokkeren</span></div>
+  view.innerHTML = `<div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-private"></i>Privé</span><span><i class="lg wc-shared"></i>Open sessie</span><span><i class="lg wc-blocked"></i>Geblokkeerd</span><span><i class="lg wc-company"></i>Vaste uren bedrijf (vast tot opzegging)</span><span class="muted">↻ = vaste blokkering · klik of sleep over vrije uren om te blokkeren</span></div>
     <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
       <div class="wc-h"></div>${r.days.map((d) => `<a class="wc-h ${d.date === today ? 'today' : ''}" href="#/calendar?view=day&date=${d.date}"><span>${fmt.dayShort(dateNoon(d.date)).split(' ')[0]}</span><b>${fmt.dom(dateNoon(d.date))}</b></a>`).join('')}
       ${times.map((t) => `<div class="wc-t">${t}</div>${r.days.map((d) => cell(d, t)).join('')}`).join('')}
@@ -315,7 +316,7 @@ async function dayPlanner(_, q) {
       const note = x.notes && !['Blocked', 'Reserved for company'].includes(x.notes) ? ` <span class="muted small">· ${esc(x.notes)}</span>` : '';
       return `<div class="day-slot blocked ${x.company ? 'company' : ''} ${s.past ? 'past' : ''}"><div class="display" style="font-size:24px">${s.time}</div>
         <div>${icon('lock', 14)} ${label}${note}</div>
-        <div class="row" style="gap:8px">${x.recurring_id ? '<span class="badge" title="Komt uit een vaste blokkering">Vast</span>' : ''}${s.past ? '' : `<button class="btn btn-text small" data-unblock="${x.id}">Vrijgeven</button>`}</div></div>`;
+        <div class="row" style="gap:8px">${x.recurring_id ? '<span class="badge" title="Komt uit een vaste blokkering">Vast</span>' : ''}${s.past ? '' : x.company ? `<a class="btn btn-text small" href="#/corporate/${x.corporate_account_id}/plan">Vaste uren wijzigen</a>` : `<button class="btn btn-text small" data-unblock="${x.id}">Vrijgeven</button>`}</div></div>`;
     }
     return `<div class="day-slot ${x ? x.type : 'free'} ${s.past ? 'past' : ''}"><div class="display" style="font-size:24px">${s.time}</div>
       <div>${x ? `<a href="#/bookings/${x.id}"><b style="font-weight:500">${esc(x.host || x.reference)}</b> <span class="muted small">· ${x.reference}${x.type === 'shared' ? ` · ${x.participants}/${x.capacity}` : ''}</span></a>` : '<span class="small">Available</span>'}</div>
@@ -338,8 +339,8 @@ async function blocksPage() {
     <div><div class="card"><div class="card-head"><span class="panel-title">Actieve vaste blokkeringen</span></div>
       ${r.rules.length ? `<div class="list">${r.rules.map((x) => `<div class="list-row"><div class="display" style="font-size:22px;width:120px">${x.start_time}–${x.end_time}</div>
         <div class="grow"><div class="small" style="text-transform:capitalize">elke ${WD[x.weekday]}</div>
-          <div class="muted tiny">${x.company ? `Vaste sessie ${esc(x.company)}` : 'Geblokkeerd voor iedereen'}${x.note ? ` · ${esc(x.note)}` : ''} · vanaf ${fmt.date(dateNoon(x.valid_from))}${x.valid_until ? ` tot ${fmt.date(dateNoon(x.valid_until))}` : ''} · ${x.upcoming} komende</div></div>
-        <span class="badge ${x.company ? 'badge-gold' : ''}">${x.company ? 'Bedrijf' : 'Geblokkeerd'}</span><button class="btn btn-text small" data-del="${x.id}">Stoppen</button></div>`).join('')}</div>` : '<div class="muted small">Nog geen vaste blokkeringen.</div>'}
+          <div class="muted tiny">${x.company ? `Vaste sessie ${esc(x.company)}` : 'Geblokkeerd voor iedereen'}${x.note ? ` · ${esc(x.note)}` : ''} · vanaf ${fmt.date(dateNoon(x.valid_from))}${x.company ? ' · tot opzegging' : x.valid_until ? ` tot ${fmt.date(dateNoon(x.valid_until))}` : ''} · ${x.upcoming} komende</div></div>
+        <span class="badge ${x.company ? 'badge-gold' : ''}">${x.company ? 'Bedrijf' : 'Geblokkeerd'}</span>${x.company ? `<a class="btn btn-text small" href="#/corporate/${x.corporate_account_id}/plan">Wijzigen</a>` : `<button class="btn btn-text small" data-del="${x.id}">Stoppen</button>`}</div>`).join('')}</div>` : '<div class="muted small">Nog geen vaste blokkeringen.</div>'}
     </div>
     ${r.companies.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Vaste uren per bedrijf</span></div>
       <div class="list">${r.companies.map((c) => { const pl = c.planned_minutes_per_week / 60; const ok = pl >= c.hours_per_week; return `<div class="list-row"><div class="grow"><div>${esc(c.name)}</div><div class="muted tiny">${esc(c.package_name)} · ${c.hours_per_week} u per week in het pakket</div></div><span class="${ok ? 'gold' : ''}">${nlNum(pl)} u / ${c.hours_per_week} u gepland</span>${ok ? '' : ' <span class="badge badge-gold">nog in te plannen</span>'}<a class="btn ${ok ? 'btn-text' : 'btn-gold'} btn-sm" href="#/corporate/${c.id}/plan">${ok ? 'Wijzigen' : 'Inplannen'}</a></div>`; }).join('')}</div></div>` : ''}
@@ -350,10 +351,10 @@ async function blocksPage() {
         <label class="field"><span>Tot</span><input class="input" type="time" name="end_time" value="13:00" step="900" required></label></div>
       ${companySelect(r.companies)}
       <div class="grid grid-2"><label class="field"><span>Vanaf</span><input class="input" type="date" name="valid_from" value="${todayStr()}"></label>
-        <label class="field"><span>Tot en met (optioneel)</span><input class="input" type="date" name="valid_until"></label></div>
+        <label class="field"><span>Tot en met (optioneel, niet voor bedrijven)</span><input class="input" type="date" name="valid_until"></label></div>
       <label class="field"><span>Notitie (optioneel)</span><input class="input" name="note" placeholder="bv. teamtraining, onderhoud"></label>
       <button class="btn btn-gold">Vaste blokkering opslaan</button>
-      <p class="muted tiny" style="margin:0">Wordt elke week automatisch in de planning gezet, zo ver als klanten kunnen boeken. Uren die al geboekt zijn worden niet aangeraakt en gemeld. Eén keer vrijgeven kan in de dagplanning.</p></form></div>`;
+      <p class="muted tiny" style="margin:0">Wordt elke week automatisch in de planning gezet, zo ver als klanten kunnen boeken. Uren die al geboekt zijn worden niet aangeraakt en gemeld. Eén keer vrijgeven kan in de dagplanning. Vaste uren van een bedrijf hebben geen einddatum: ze blijven staan tot het bedrijf opzegt.</p></form></div>`;
   $('#rf').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target; const d = formData(f);
@@ -650,9 +651,13 @@ async function corporateDetail({ id }) {
         <div class="card"><span class="panel-title">Invoices</span><div class="list" style="margin-top:8px">${s.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · ${eur(i.net_cents)} + VAT ${eur(i.vat_cents)}</div></div><b style="font-weight:500">${eur(i.amount_cents)}</b>${statusB(i.status)}
           ${i.status === 'open' ? `<button class="btn btn-text small" data-inv="${i.id}" data-act="send">Email</button><button class="btn btn-text small" data-inv="${i.id}" data-act="paid">Mark paid</button><button class="btn btn-text small" data-inv="${i.id}" data-act="void">Void</button>` : ''}</div>`).join('') || '<div class="muted small">No invoices.</div>'}</div></div>
         <div class="card"><div class="card-head"><span class="panel-title">Vaste uren</span><a class="btn btn-gold btn-sm" href="#/corporate/${id}/plan">${icon('calendar', 14)} ${plan.rules.length ? 'Vaste uren wijzigen' : 'Vaste uren inplannen'}</a></div>
-          <div class="list">${plan.rules.length ? plan.rules.sort((x, y) => Object.keys(WD).indexOf(x.weekday) - Object.keys(WD).indexOf(y.weekday) || x.start_time.localeCompare(y.start_time)).map((x) => `<div class="list-row"><span class="grow" style="text-transform:capitalize">elke ${WD[x.weekday]}</span><span class="num">${x.start_time}–${x.end_time}</span></div>`).join('') : '<div class="muted small">Nog geen vaste uren ingepland. Klik op <b>Vaste uren inplannen</b> en duid de afgesproken uren aan in het weekrooster.</div>'}</div></div>
+          <p class="muted tiny" style="margin:0 0 6px">Staan elke week vast in de kalender tot het bedrijf opzegt (status ‘cancelled’).</p><div class="list">${plan.rules.length ? plan.rules.sort((x, y) => Object.keys(WD).indexOf(x.weekday) - Object.keys(WD).indexOf(y.weekday) || x.start_time.localeCompare(y.start_time)).map((x) => `<div class="list-row"><span class="grow" style="text-transform:capitalize">elke ${WD[x.weekday]}</span><span class="num">${x.start_time}–${x.end_time}</span></div>`).join('') : '<div class="muted small">Nog geen vaste uren ingepland. Klik op <b>Vaste uren inplannen</b> en duid de afgesproken uren aan in het weekrooster.</div>'}</div></div>
       </div></div>`;
-  $('#ed').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/accounts/${id}`, formData(e.target)); toast('Saved'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
+  $('#ed').onsubmit = async (e) => {
+    e.preventDefault(); const d = formData(e.target); const btn = e.submitter;
+    if (d.status === 'cancelled' && a.status !== 'cancelled' && !(await confirmSheet({ title: 'Bedrijf opzeggen?', body: 'De vaste uren van dit bedrijf verdwijnen uit de kalender en alle komende uren worden weer vrij voor klanten.', confirm: 'Opzeggen', danger: true }))) return;
+    busy(btn, async () => { try { const r = await api('PATCH', `/api/admin/corporate/accounts/${id}`, d); toast(r.freed ? `Opgezegd · ${r.freed} uur vrijgegeven` : 'Saved'); corporateDetail({ id }); } catch (err) { toastErr(err); } });
+  };
   $('#inv').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('POST', `/api/admin/corporate/accounts/${id}/invite`, formData(e.target)); toast('Invitation sent'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
   $('#renew').onclick = async () => { if (await confirmSheet({ title: 'Renew this account?', body: 'Extends the period by one month and generates a new invoice.', confirm: 'Renew' })) { await api('POST', `/api/admin/corporate/accounts/${id}/renew`, {}).catch(toastErr); corporateDetail({ id }); } };
   view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They lose access to company hours.', confirm: 'Remove', danger: true })) { await api('POST', `/api/admin/corporate/accounts/${id}/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); corporateDetail({ id }); } });
@@ -674,17 +679,16 @@ async function corporatePlan({ id }, q = {}) {
     if (s.taken) return `<div class="wc wc-blocked" style="cursor:not-allowed" title="Al vast voor ${esc(s.taken)}"><span>${esc(s.taken)}</span></div>`;
     return `<div class="wc wc-free" data-k="${d.weekday} ${t}" title="${WD[d.weekday]} ${t}–${s.end}"></div>`;
   };
-  view.innerHTML = `${q.new ? `<div class="notice" style="margin-bottom:16px">${icon('check', 18)}<div class="grow small"><b>${esc(a.name)} is aangemaakt.</b> Kies nu de vaste uren die jullie samen hebben afgesproken. Ze worden elke week automatisch geblokkeerd. <a class="gold" href="#/corporate/${id}">Later inplannen</a></div></div>` : ''}
+  view.innerHTML = `${q.new ? `<div class="notice" style="margin-bottom:16px">${icon('check', 18)}<div class="grow small"><b>${esc(a.name)} is aangemaakt.</b> Kies nu de vaste uren die jullie samen hebben afgesproken. Ze worden elke week automatisch geblokkeerd en blijven vast staan tot het bedrijf opzegt. <a class="gold" href="#/corporate/${id}">Later inplannen</a></div></div>` : ''}
     <div class="row wrap between" style="gap:14px;margin-bottom:16px"><div><h2 class="display" style="font-size:38px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${a.hours_per_week} u per week in het pakket</div></div>
       <div class="plan-count"><div class="display" id="pc"></div><div class="mini-track"><i id="pbar"></i></div><div class="muted tiny" id="pmsg"></div></div></div>
-    <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren. Dit is het vaste weekrooster: het geldt voor elke week.</span></div>
+    <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren. Dit vaste weekrooster geldt elke week, tot het bedrijf opzegt.</span></div>
     <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
       <div class="wc-h"></div>${P.days.map((d) => `<div class="wc-h"><b style="text-transform:capitalize">${WD[d.weekday]}</b></div>`).join('')}
       ${times.map((t) => `<div class="wc-t">${t}</div>${P.days.map((d) => cell(d, t)).join('')}`).join('')}
     </div></div>
     <div class="wc-bar"><div class="row wrap grow" style="gap:10px">
       <label class="field" style="width:170px"><span>Vanaf</span><input class="input" type="date" id="pFrom" value="${todayStr()}"></label>
-      <label class="field" style="width:170px"><span>Tot en met (optioneel)</span><input class="input" type="date" id="pUntil"></label>
       <label class="field grow" style="min-width:180px"><span>Notitie (optioneel)</span><input class="input" id="pNote" value="Teamtraining"></label></div>
       <button class="btn btn-text small" id="pReset">Ongedaan maken</button><button class="btn btn-gold" id="pSave">${icon('lock', 14)} Opslaan &amp; blokkeren</button></div>`;
   const refresh = () => {
@@ -706,7 +710,7 @@ async function corporatePlan({ id }, q = {}) {
   $('#pSave').onclick = (e) => busy(e.currentTarget, async () => {
     try {
       const hours = [...sel].map((k) => { const [weekday, time] = k.split(' '); return { weekday, time }; });
-      const r = await api('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours, valid_from: $('#pFrom').value, valid_until: $('#pUntil').value || null, note: $('#pNote').value });
+      const r = await api('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours, valid_from: $('#pFrom').value, note: $('#pNote').value });
       const msg = `${r.created} tijdslot(s) geblokkeerd${r.freed ? ` · ${r.freed} vrijgegeven` : ''}`;
       if (r.conflicts.length) {
         sheet(`<h3 class="h3" style="font-size:24px;margin:0 0 8px">Opgeslagen — ${r.conflicts.length} uur al geboekt</h3><p class="muted small">${msg}. Deze uren waren al door klanten geboekt en zijn niet geblokkeerd. Spreek een ander uur af of verplaats de boeking:</p>

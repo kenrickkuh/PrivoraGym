@@ -483,7 +483,15 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   assert.ok(many);
   assert.equal((await slotOf(emp, dB, 16)).status, 'booked');
   const ids = [t(dB, 15), t(dB, 16)].map((x) => get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at=?", x).id);
+  // fixed company hours cannot be released from the calendar (only via the planner or when the company cancels)
   r = await admin('POST', '/api/admin/unblock-many', { ids });
+  assert.equal(r.status, 409); assert.equal(r.body.code, 'company_fixed');
+  assert.equal((await admin('DELETE', `/api/admin/block/${ids[0]}`)).status, 409);
+  // for these two one-off company hours: cancel them directly so the planner test below starts clean
+  for (const id of ids) run("UPDATE reservations SET status='cancelled' WHERE id=?", id);
+  r = await admin('POST', '/api/admin/block-many', { start_ats: [t(dB, 15)] });
+  const eid = get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND corporate_account_id IS NULL AND start_at=?", t(dB, 15)).id;
+  r = await admin('POST', '/api/admin/unblock-many', { ids: [eid] });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal((await slotOf(outsider, dB, 16)).status, 'available');
 
@@ -525,6 +533,19 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   await admin('DELETE', `/api/admin/recurring-blocks/${other.body.ids[0]}`);
   plan = (await admin('GET', '/api/admin/corporate/accounts')).body.accounts.find((x) => x.id === accId);
   assert.equal(plan.planned_minutes_per_week, 60);
+  // fixed company hours have no end date and stand in the calendar far ahead (a year), not only up to the booking horizon
+  const rule = get('SELECT * FROM recurring_blocks WHERE corporate_account_id=? AND active=1', accId);
+  assert.equal(rule.valid_until, null);
+  const far = util.addDays(dB, 7 * 30);
+  assert.ok(get("SELECT 1 FROM reservations WHERE recurring_id=? AND status='confirmed' AND start_at=?", rule.id, util.localToUtc(far, 16 * 60)));
+  assert.equal((await admin('DELETE', `/api/admin/recurring-blocks/${rule.id}`)).status, 409, 'cannot be stopped from Vaste blokkeringen');
+  // the company cancels: all its fixed hours leave the calendar
+  r = await admin('PATCH', `/api/admin/corporate/accounts/${accId}`, { status: 'cancelled' });
+  assert.ok(r.body.freed > 30);
+  assert.equal((await slotOf(outsider, dB, 16)).status, 'available');
+  assert.equal(get("SELECT COUNT(*) n FROM reservations WHERE corporate_account_id=? AND status='confirmed' AND start_at > ?", accId, Date.now()).n, 0);
+  booking.materializeRecurring();
+  assert.equal((await slotOf(outsider, dB, 16)).status, 'available');
   // customers cannot use these endpoints
   assert.equal((await outsider('POST', '/api/admin/block-range', { date: dB, from: '11:00', to: '12:00' })).status, 403);
 });
