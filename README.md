@@ -66,9 +66,11 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 
 The overview opens with **Opbrengst · excl. btw** (Dag / Week / Maand, browse with the arrows):
 
-- **Privéboekingen**: bookings by customers, excl. VAT, dated on the booking day, after refunds.
-- **Bedrijven**: every fixed company hour in the planning is worth its share of the package: monthly price excl. VAT ÷ the company's fixed hours in that calendar month. An hour counts on its day: hours that have started are *behaald*, later hours in the period are *verwacht* (shown hatched), paid or not (payment status is under Betalingen bedrijven).
-- **Totaal behaald** and the expected total at the end of the period, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
+Everything that is booked or planned counts at once, on the day of the session, also when that day is still to come.
+
+- **Privéboekingen**: bookings by customers, excl. VAT, on the session day, after refunds (a cancelled booking with a refund drops out again).
+- **Bedrijven**: every fixed company hour in the planning is worth its share of the package: monthly price excl. VAT ÷ the company's fixed hours in that calendar month, on its day, paid or not (payment status is under Betalingen bedrijven).
+- **Totaal**, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
 The week and month ratings of the goals panel use the same figure. The VAT overview below (based on payments) is for the VAT return.
 

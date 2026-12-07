@@ -664,7 +664,7 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   // 4 h per week: Tuesday and Thursday 07:00-09:00
   const plan = await admin('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours: [['tue', '07:00'], ['tue', '08:00'], ['thu', '07:00'], ['thu', '08:00']].map(([weekday, time]) => ({ weekday, time })) });
   assert.equal(plan.status, 200, JSON.stringify(plan.body));
-  // next month: all company hours lie in the future -> expected, and together they are worth the package excl. VAT
+  // next month: all company hours lie in the future and already count; together they are worth the package excl. VAT
   const p = util.localDate(Date.now()); let y = +p.slice(0, 4); let m = +p.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
   const next = `${y}-${String(m).padStart(2, '0')}-01`;
   const v = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body;
@@ -672,14 +672,15 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   const mine = get(`SELECT COUNT(*) n FROM reservations WHERE corporate_account_id=? AND status='confirmed' AND start_at >= ? AND start_at < ?`, id, util.localToUtc(next, 0), util.localToUtc(util.addDays(v.to, 1), 0)).n;
   assert.ok(mine >= 16, 'about 4 h x 4-5 weeks');
   // this company alone already brings the full package excl. VAT for that month (other test companies may add more)
-  assert.ok(v.totals.company.expected_net_cents >= net - mine, `${v.totals.company.expected_net_cents} >= ${net}`);
-  const before = v.totals.company.expected_net_cents;
+  assert.ok(v.totals.company.net_cents >= net - mine, `${v.totals.company.net_cents} >= ${net}`);
+  const before = v.totals.company.net_cents;
   await admin('PATCH', `/api/admin/corporate/accounts/${id}`, { status: 'cancelled' });
-  const after = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body.totals.company.expected_net_cents;
+  const after = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body.totals.company.net_cents;
   assert.ok(Math.abs(before - after - net) <= mine, `the company's share was ${before - after}, package excl. VAT ${net}`);
-  const ours = v.days.reduce((t, d) => t + d.company_expected_net_cents, 0);
-  assert.equal(ours, v.totals.company.expected_net_cents);
-  assert.equal(v.totals.company.net_cents, 0, 'nothing earned yet in a future month');
+  const ours = v.days.reduce((t, d) => t + d.company_net_cents, 0);
+  assert.equal(ours, v.totals.company.net_cents);
+  // a future month already counts everything that is booked or planned
+  assert.ok(v.totals.net_cents >= v.totals.company.net_cents && v.totals.company.net_cents > 0);
   assert.equal(v.steps.length, 4);
   // day and week views
   assert.equal((await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.days.length, 7);
@@ -689,4 +690,26 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   assert.ok(o.earnings && o.earnings.kind === 'month');
   const cur = o.goals.months[o.goals.months.length - 1];
   assert.equal(cur.net_cents, o.earnings.totals.net_cents);
+});
+
+test('earnings: a private booking counts on the session day, also before that day; cancelled with refund drops out', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const u = await newCustomer('Fay', 'fay@example.com');
+  await topup(u, 8000);
+  const d = util.addDays(date, 9);
+  const day = async () => (await admin('GET', `/api/admin/earnings?kind=day&date=${d}`)).body.totals.private;
+  const before = await day();
+  const slot = (await u('GET', `/api/availability?date=${d}`)).body.slots.find((s) => s.status === 'available');
+  const r = await u('POST', '/api/bookings', { start_at: slot.start_at, type: 'private' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const after = await day();
+  const { net } = util.vatSplit(4000, 2100);
+  assert.equal(after.net_cents - before.net_cents, net, 'counted on the session day, days in advance');
+  // the booking day itself does not get it
+  assert.equal((await admin('GET', `/api/admin/earnings?kind=day&date=${util.localDate(Date.now())}`)).status, 200);
+  const pid = get("SELECT rp.id FROM reservation_participants rp JOIN reservations r ON r.id=rp.reservation_id WHERE r.start_at=? AND r.type='private' AND rp.status='confirmed'", slot.start_at).id;
+  const c = await u('POST', `/api/participants/${pid}/cancel`, {});
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal((await day()).net_cents, before.net_cents, 'full refund: drops out again');
 });

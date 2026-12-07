@@ -102,7 +102,7 @@ function drawGoalPeriod(G, kind, i) {
   document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'week' && +b.dataset.w === i));
   document.querySelectorAll('#monthList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'month' && +b.dataset.m === i));
 }
-/** Earnings excl. VAT: private bookings + fixed company hours (earned / expected), per day, week or month, against the goals. */
+/** Earnings excl. VAT: private bookings + fixed company hours (all booked and planned sessions on their day), per day, week or month, against the goals. */
 const EG_KINDS = [['day', 'Dag'], ['week', 'Week'], ['month', 'Maand']];
 function egLabel(v) {
   if (v.kind === 'day') return fmt.day(dateNoon(v.from));
@@ -112,7 +112,7 @@ function egLabel(v) {
 function egChart(v) {
   if (v.kind === 'day') return '';
   const W = 1000; const H = 190; const padB = 22; const n = v.days.length; const bw = W / n;
-  const tot = (d) => d.private_net_cents + d.company_net_cents + d.company_expected_net_cents;
+  const tot = (d) => d.private_net_cents + d.company_net_cents;
   const dayGoal = v.steps.find((x) => x.key === 'target');
   const perDay = dayGoal ? dayGoal.cents / (v.kind === 'month' ? Math.max(1, v.days.length) : 7) : 0;
   const max = Math.max(1, perDay * 1.15, ...v.days.map(tot));
@@ -121,8 +121,8 @@ function egChart(v) {
   const bars = v.days.map((d, i) => {
     const x = i * bw + bw * 0.18; const w = bw * 0.64;
     let top = H - padB; const seg = (c, cls) => { if (!c) return ''; const h = (H - padB) - y(c); top -= h; return `<rect x="${x}" y="${top}" width="${w}" height="${Math.max(h - 1, 1)}" rx="2" class="${cls}"/>`; };
-    const parts = seg(d.private_net_cents, 'eg-priv') + seg(d.company_net_cents, 'eg-comp') + seg(d.company_expected_net_cents, 'eg-exp');
-    const tip = `${fmt.dayShort(dateNoon(d.date))}: privé ${eur(d.private_net_cents)} · bedrijven ${eur(d.company_net_cents + d.company_expected_net_cents)}${d.company_expected_net_cents ? ' (verwacht)' : ''} · totaal ${eur(tot(d))}`;
+    const parts = seg(d.private_net_cents, 'eg-priv') + seg(d.company_net_cents, 'eg-comp');
+    const tip = `${fmt.dayShort(dateNoon(d.date))}: privé ${eur(d.private_net_cents)} (${nlNum(d.private_hours)} u) · bedrijven ${eur(d.company_net_cents)} (${nlNum(d.company_hours)} u) · totaal ${eur(tot(d))}`;
     const lbl = v.kind === 'week' ? fmt.dayShort(dateNoon(d.date)).split(' ')[0] : (i % 2 === 0 || n <= 16 ? +d.date.slice(8) : '');
     return `<g><title>${esc(tip)}</title><rect x="${i * bw}" y="0" width="${bw}" height="${H - padB}" fill="transparent"/>${parts}<text x="${i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" class="eg-ax ${d.date === today ? 'eg-today' : ''}">${lbl}</text></g>`;
   }).join('');
@@ -132,10 +132,9 @@ function egChart(v) {
 function drawEarnings(v) {
   const el = $('#earn'); if (!el) return;
   const T = v.totals; const P = T.private; const C = T.company;
-  const steps = v.steps; const top = Math.max(steps[steps.length - 1].cents, T.expected_net_cents) * 1.04;
+  const steps = v.steps; const top = Math.max(steps[steps.length - 1].cents, T.net_cents) * 1.04;
   const pc = (c) => `${Math.min(100, (c / top) * 100)}%`;
   const reached = steps.filter((x) => T.net_cents >= x.cents); const next = steps.find((x) => T.net_cents < x.cents);
-  const expNext = steps.filter((x) => T.expected_net_cents >= x.cents).pop();
   const shift = (d) => { const f = v.kind === 'day' ? addDays(v.from, d) : v.kind === 'week' ? addDays(v.from, 7 * d) : (() => { let y = +v.from.slice(0, 4); let m = +v.from.slice(5, 7) + d; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, '0')}-01`; })(); return f; };
   const kindTxt = { day: 'vandaag', week: 'deze week', month: 'deze maand' }[v.kind];
   el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Opbrengst · excl. btw</span>
@@ -143,15 +142,15 @@ function drawEarnings(v) {
       <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${v.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="eg-tiles">
       <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privéboekingen</div><div class="display">${eur(P.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours)} u geboekt · btw ${eur(P.vat_cents)}</div></div>
-      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}${C.expected_hours ? `<br>+ ${eur(C.expected_net_cents, { round: true })} verwacht (${nlNum(C.expected_hours)} u nog gepland)` : ''}</div></div>
-      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal behaald</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${T.expected_net_cents > T.net_cents ? `verwacht einde ${v.kind === 'day' ? 'dag' : v.kind === 'week' ? 'week' : 'maand'}: <b style="font-weight:500;color:#f3e2b6">${eur(T.expected_net_cents, { round: true })}</b>` : 'btw apart: ' + eur(T.vat_cents)}</div></div>
+      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}</div></div>
+      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours + C.hours)} u geboekt en ingepland · btw apart: ${eur(T.vat_cents)}</div></div>
     </div>
     <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
-      <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}${expNext && T.expected_net_cents > T.net_cents ? ` · met de geplande bedrijfsuren: ${esc(expNext.label)}` : ''}` : 'alle doelen behaald'}</span></div>
-      <div class="eg-track"><i class="eg-fill-exp" style="width:${pc(T.expected_net_cents)}"></i><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
+      <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}` : 'alle doelen behaald'}</span></div>
+      <div class="eg-track"><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
     ${egChart(v)}
-    <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (behaald)</span><span><i class="lg eg-exp"></i>Bedrijven (verwacht, staat in de planning)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
-    <p class="muted tiny" style="margin:10px 0 0">Een vast bedrijfsuur is het pakket excl. btw gedeeld door de vaste uren van die maand, en telt op de dag dat het in de planning staat, betaald of niet (zie Betalingen bedrijven). Privéboekingen tellen op de boekingsdag, na terugbetalingen.</p>`;
+    <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
+    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een vast bedrijfsuur is het pakket excl. btw gedeeld door de vaste uren van die maand, betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
   const load2 = async (kind, date) => { try { drawEarnings(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
   el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, v.kind === 'day' && b.dataset.ek !== 'day' ? v.from : (v.current ? todayStr() : v.from)));
   el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));

@@ -123,10 +123,10 @@ function rate(value, steps, bad, unit) {
 }
 /**
  * Earnings (opbrengst) for the dashboard, all EXCLUDING VAT:
- * - private: bookings by customers (as revenueBetween: dated on the booking day, after refunds);
+ * - private: bookings by customers, dated on the day of the session (future sessions included), after refunds;
  * - companies: every fixed company hour in the planning is worth its share of the package: monthly package price excl.
- *   VAT ÷ the company's fixed hours in that calendar month. An hour counts on its day: hours that have started are
- *   'behaald' (earned), later hours in the period are 'verwacht' (expected). Payment status is shown separately.
+ *   VAT ÷ the company's fixed hours in that calendar month, counted on its day.
+ * Everything booked or planned counts at once, whether the day has passed or not. Payment status is shown separately.
  */
 function companyAccrual(from, to) {
   const blocks = all(`SELECT r.start_at, r.end_at, r.corporate_account_id acc FROM reservations r
@@ -151,17 +151,23 @@ function companyAccrual(from, to) {
     return { ...b, minutes: min, net_cents: Math.round(s.net * f), vat_cents: Math.round(s.vat * f) };
   });
 }
-function earnings(from, to, now = Date.now()) {
-  const rev = revenueBetween(from, Math.min(to, now + 1));
-  const priv = { gross_cents: rev.individual_cents, vat_cents: rev.individual_vat_cents, net_cents: rev.individual_cents - rev.individual_vat_cents, hours: rentedHours(from, Math.min(to, now + 1)) };
+/** Private bookings dated on the SESSION day (also future sessions): paid amount, minus open-session settlements and refunds. */
+function privateBySession(from, to) {
+  const pay = get(`SELECT COALESCE(SUM(p.amount_cents),0) g, COALESCE(SUM(p.vat_cents),0) v FROM payments p JOIN reservations r ON r.id=p.reservation_id
+    WHERE p.kind='booking' AND p.status IN ('succeeded','refunded','partially_refunded') AND r.start_at >= ? AND r.start_at < ?`, from, to);
+  const back = get(`SELECT COALESCE(SUM(f.amount_cents),0) g, COALESCE(SUM(f.vat_cents),0) v FROM refunds f JOIN payments p ON p.id=f.payment_id JOIN reservations r ON r.id=p.reservation_id
+    WHERE p.kind='booking' AND (f.reason IN ${SETTLED} OR f.reason IN ${REAL_REFUNDS}) AND f.status IN ('succeeded','pending') AND r.start_at >= ? AND r.start_at < ?`, from, to);
+  const gross = pay.g - back.g; const vat = pay.v - back.v;
+  return { gross_cents: gross, vat_cents: vat, net_cents: gross - vat, hours: rentedHours(from, to) };
+}
+/** Everything booked or planned in the period counts, on the day of the session, whether that day has passed or not. */
+function earnings(from, to) {
+  const priv = privateBySession(from, to);
   const acc = companyAccrual(from, to);
-  const sum = (xs, k) => xs.reduce((t, x) => t + x[k], 0);
-  const done = acc.filter((x) => x.start_at <= now); const exp = acc.filter((x) => x.start_at > now);
-  const company = { net_cents: sum(done, 'net_cents'), vat_cents: sum(done, 'vat_cents'), hours: sum(done, 'minutes') / 60,
-    expected_net_cents: sum(exp, 'net_cents'), expected_vat_cents: sum(exp, 'vat_cents'), expected_hours: sum(exp, 'minutes') / 60 };
+  const sum = (k) => acc.reduce((t, x) => t + x[k], 0);
+  const company = { net_cents: sum('net_cents'), vat_cents: sum('vat_cents'), hours: sum('minutes') / 60 };
   company.gross_cents = company.net_cents + company.vat_cents;
-  return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents,
-    expected_net_cents: priv.net_cents + company.net_cents + company.expected_net_cents };
+  return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents };
 }
 /** Day / week / month view: per-day earnings (private, companies earned, companies expected) and the goal for the period. */
 function earningsView(kind, date, now = Date.now()) {
@@ -172,11 +178,11 @@ function earningsView(kind, date, now = Date.now()) {
   else { fromD = `${date.slice(0, 7)}-01`; const y = +date.slice(0, 4); const m = +date.slice(5, 7); toD = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`; }
   const days = [];
   for (let d = fromD; d < toD; d = addDays(d, 1)) {
-    const e = earnings(localToUtc(d, 0), localToUtc(addDays(d, 1), 0), now);
-    days.push({ date: d, private_net_cents: e.private.net_cents, company_net_cents: e.company.net_cents, company_expected_net_cents: e.company.expected_net_cents,
-      private_hours: e.private.hours, company_hours: e.company.hours + e.company.expected_hours, future: localToUtc(d, 0) > now });
+    const e = earnings(localToUtc(d, 0), localToUtc(addDays(d, 1), 0));
+    days.push({ date: d, private_net_cents: e.private.net_cents, company_net_cents: e.company.net_cents,
+      private_hours: e.private.hours, company_hours: e.company.hours, future: localToUtc(d, 0) > now });
   }
-  const totals = earnings(localToUtc(fromD, 0), localToUtc(toD, 0), now);
+  const totals = earnings(localToUtc(fromD, 0), localToUtc(toD, 0));
   const per = kind === 'month' ? 'month_cents' : 'week_cents';
   const scale = kind === 'day' ? 1 / g.open_days_per_week : 1;
   label = kind;
@@ -190,8 +196,8 @@ function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
   const weeks = Array.from({ length: weeksBack }, (_, i) => {
     const start = addDays(ws, (i - weeksBack + 1) * 7);
     const a = localToUtc(start, 0); const b = localToUtc(addDays(start, 7), 0);
-    const rev = earnings(a, b, now);
-    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, expected_net_cents: rev.expected_net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rentedHours(a, b) + rev.company.hours,
+    const rev = earnings(a, b);
+    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.week_cents), rating: rate(rev.net_cents, steps, bad, 'week_cents') };
   });
   const p = parts(now);
@@ -201,8 +207,8 @@ function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
     const start = `${y}-${String(m).padStart(2, '0')}-01`;
     const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
     const a = localToUtc(start, 0); const b = localToUtc(next, 0);
-    const rev = earnings(a, b, now);
-    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, expected_net_cents: rev.expected_net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rentedHours(a, b) + rev.company.hours,
+    const rev = earnings(a, b);
+    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.month_cents), rating: rate(rev.net_cents, steps, bad, 'month_cents') };
   });
   // only show periods since the business started (first booking or payment)
