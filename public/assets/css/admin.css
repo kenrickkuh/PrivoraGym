@@ -42,7 +42,7 @@
 .tip b { color: #fff; font-weight: 500; }
 
 .day-grid { display: grid; gap: 6px; }
-.day-slot { display: grid; grid-template-columns: 80px 1fr auto; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); }
+.day-slot { display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); }
 .day-slot.free { background: transparent; border-style: dashed; color: var(--muted); }
 .day-slot.private { border-left: 3px solid var(--gold); }
 .day-slot.shared { border-left: 3px solid #8a8a8a; }
@@ -135,7 +135,7 @@ button.hist-row:hover { background: #161616; }
 .wc-h b { color: #e8e8e8; font-weight: 500; font-size: 14px; letter-spacing: 0; text-transform: none; }
 .wc-h.today b { color: var(--gold-2); }
 .wc-h.today { border-bottom: 2px solid var(--gold); }
-.wc-t { font-size: 12px; color: #8a8a8a; text-align: right; padding-right: 8px; display: grid; align-items: center; font-variant-numeric: tabular-nums; }
+.wc-t { font-size: 12px; white-space: nowrap; color: #8a8a8a; text-align: right; padding-right: 8px; display: grid; align-items: center; font-variant-numeric: tabular-nums; }
 .wc { height: 38px; border-radius: 8px; font-size: 11.5px; display: flex; align-items: center; gap: 4px; padding: 0 8px; overflow: hidden; white-space: nowrap; position: relative; }
 .wc span { overflow: hidden; text-overflow: ellipsis; }
 .wc-closed { background: transparent; }
@@ -195,3 +195,28 @@ i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { backgro
 .eg-goalbox.has-low { padding-bottom: 70px; }
 @media (max-width: 760px) { .eg-goalbox.has-low { padding-bottom: 16px; } }
 @media (max-width: 760px) { .eg-chart .eg-ax { display: none; } .eg-mark.low::after { display: none; } .eg-chart { height: 150px; } }
+@media (max-width: 640px) { .day-slot { grid-template-columns: 1fr auto; } .day-slot > div:nth-child(2) { grid-column: 1 / -1; order: 3; } .day-slot .display { font-size: 19px !important; } }
+/* Occupancy gauge (bezetting) */
+.occ { display: grid; grid-template-columns: 260px 1fr; gap: 26px; align-items: center; margin: 18px 0 6px; padding: 20px 22px; border-radius: 16px; border: 1px solid rgba(197,164,90,.18); background: radial-gradient(90% 120% at 100% 0%, rgba(197,164,90,.07), transparent 60%), #0f0f0f; }
+.occ.ok { border-color: rgba(197,164,90,.45); box-shadow: inset 0 0 0 1px rgba(197,164,90,.08), 0 0 40px -18px rgba(197,164,90,.5); }
+.occ-gauge { position: relative; }
+.occ-gauge svg { width: 100%; display: block; overflow: visible; }
+.occ-track { fill: none; stroke: #2e2e2e; stroke-width: 12; stroke-linecap: round; }
+.occ-fill { fill: none; stroke: url(#occG); stroke-width: 12; stroke-linecap: round; }
+.occ-tick { stroke: #5a5a5a; stroke-width: 1.5; }
+.occ-tick.hit { stroke: #EBD39A; }
+.occ-tick.be { stroke: #d9d9d9; stroke-width: 2.5; }
+.occ-tick.be.hit { stroke: #EBD39A; }
+.occ-tl { font-size: 10px; fill: #bdbdbd; font-variant-numeric: tabular-nums; }
+.occ-mid { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; }
+.occ-mid .display { font-size: 44px; line-height: 1; }
+.occ-mid small { font-size: 22px; margin-left: 2px; opacity: .8; }
+.occ-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; font-size: 13px; border: 1px solid #3a3a3a; color: #d0d0d0; background: #161616; }
+.occ-pill.ok { border-color: rgba(197,164,90,.6); color: #EBD39A; background: rgba(197,164,90,.1); }
+.occ-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
+.occ-step { border: 1px solid #262626; border-radius: 10px; padding: 9px 10px; display: grid; gap: 2px; font-size: 12px; color: #9a9a9a; }
+.occ-step b { font-size: 18px; font-weight: 400; color: #e6e6e6; font-variant-numeric: tabular-nums; font-family: var(--display, inherit); }
+.occ-step em { font-style: normal; font-size: 11px; color: #777; }
+.occ-step.hit { border-color: rgba(197,164,90,.45); background: rgba(197,164,90,.06); color: #EBD39A; }
+.occ-step.hit b { color: #EBD39A; }
+@media (max-width: 860px) { .occ { grid-template-columns: 1fr; gap: 14px; padding: 16px; } .occ-gauge { max-width: 260px; margin: 0 auto; } .occ-steps { grid-template-columns: 1fr 1fr; } }

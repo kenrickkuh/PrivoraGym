@@ -129,6 +129,32 @@ function egChart(v) {
   const goalLine = perDay ? `<line x1="0" x2="${W}" y1="${y(perDay)}" y2="${y(perDay)}" class="eg-goal"/><text x="${W - 4}" y="${y(perDay) - 5}" text-anchor="end" class="eg-ax">doel ${esc(dayGoal.label)} · ${eur(perDay, { round: true })}/dag</text>` : '';
   return `<svg viewBox="0 0 ${W} ${H}" class="eg-chart" preserveAspectRatio="none" role="img" aria-label="Opbrengst per dag">${bars}${goalLine}</svg>`;
 }
+/** Occupancy gauge: booked + planned hours as % of all open hours, with the break-even % (excl. VAT) as the goal. */
+function occGauge(v) {
+  const O = v.occupancy; if (!O || !O.open_hours) return '';
+  const be = O.steps[0]; const ok = O.pct >= be.pct; const gap = Math.max(0, be.hours - O.booked_hours);
+  const R = 92; const cx = 120; const cy = 116;
+  const pt = (p, r = R) => { const a = Math.PI * (1 - Math.min(100, p) / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+  const arc = `M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`;
+  const tick = (x, i) => { const [a1, b1] = pt(x.pct, R - 13); const [a2, b2] = pt(x.pct, R + 13); const [lx, ly] = pt(x.pct, R + 25);
+    return `<line x1="${a1}" y1="${b1}" x2="${a2}" y2="${b2}" class="occ-tick ${O.pct >= x.pct ? 'hit' : ''} ${i === 0 ? 'be' : ''}"/>${i === 0 ? `<text x="${lx}" y="${ly}" class="occ-tl" text-anchor="middle">${nlNum(x.pct)}%</text>` : ''}`; };
+  const fill = Math.max(0.6, Math.min(100, O.pct));
+  return `<div class="occ ${ok ? 'ok' : ''}">
+    <div class="occ-gauge"><svg viewBox="0 0 240 136" role="img" aria-label="Bezetting ${nlNum(O.pct)}%, break-even bij ${nlNum(be.pct)}%">
+      <defs><linearGradient id="occG" x1="0" x2="1"><stop offset="0" stop-color="#7d6330"/><stop offset=".55" stop-color="#C5A45A"/><stop offset="1" stop-color="#EBD39A"/></linearGradient></defs>
+      <path d="${arc}" class="occ-track"/>
+      <path d="${arc}" class="occ-fill" pathLength="100" stroke-dasharray="${fill} 100"/>
+      ${O.steps.map(tick).join('')}
+      <text x="${cx - R}" y="${cy + 16}" class="occ-tl" text-anchor="middle">0%</text><text x="${cx + R}" y="${cy + 16}" class="occ-tl" text-anchor="middle">100%</text>
+    </svg>
+    <div class="occ-mid"><div class="display ${ok ? 'gold' : ''}">${nlNum(O.pct)}<small>%</small></div><div class="muted tiny eyebrow">bezetting</div></div></div>
+    <div class="occ-info">
+      <div class="occ-status">${ok ? `<span class="occ-pill ok">${icon('check', 14)} Uit de kosten</span>` : `<span class="occ-pill">Nog ${nlNum(Math.round(gap * 10) / 10)} u tot break-even</span>`}</div>
+      <div class="small" style="margin:10px 0 4px"><b style="font-weight:500">${nlNum(O.booked_hours)} u</b> <span class="muted">geboekt en ingepland van de ${nlNum(O.open_hours)} u open${O.open_hours === v.days.length * 24 ? " (24/7)" : ""}</span></div>
+      <div class="muted tiny">Break-even bij <b class="gold" style="font-weight:500">${nlNum(be.pct)}%</b> bezetting = ${nlNum(be.hours)} u × ${eur(O.price_ex_vat_cents)} excl. btw</div>
+      <div class="occ-steps">${O.steps.map((x, i) => `<div class="occ-step ${O.pct >= x.pct ? 'hit' : ''}"><span>${O.pct >= x.pct ? '✓' : '○'} ${esc(x.label)}</span><b>${nlNum(x.pct)}%</b><em>${nlNum(x.hours)} u</em></div>`).join('')}</div>
+    </div></div>`;
+}
 function drawEarnings(v) {
   const el = $('#earn'); if (!el) return;
   const T = v.totals; const P = T.private; const C = T.company;
@@ -148,6 +174,7 @@ function drawEarnings(v) {
     <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
       <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}` : 'alle doelen behaald'}</span></div>
       <div class="eg-track"><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
+    ${occGauge(v)}
     ${egChart(v)}
     <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
     <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een vast bedrijfsuur is het pakket excl. btw gedeeld door de vaste uren van die maand, betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
@@ -321,6 +348,7 @@ async function overview() {
 
 // ------------------------------------------------------------------ day planner
 const hmM = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const tRange = (t, mins = 60) => { const m = (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + mins) % 1440; return `${t} – ${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const WD = { mon: 'maandag', tue: 'dinsdag', wed: 'woensdag', thu: 'donderdag', fri: 'vrijdag', sat: 'zaterdag', sun: 'zondag' };
 const companySelect = (companies, sel = '') => `<label class="field"><span>Voor wie</span><select class="input" name="corporate_account_id">
   <option value="">Iedereen — tijdslot geblokkeerd</option>${companies.map((c) => `<option value="${c.id}" ${String(sel) === String(c.id) ? 'selected' : ''}>Vaste sessie: ${esc(c.name)}</option>`).join('')}</select></label>
@@ -362,6 +390,7 @@ async function weekCalendar(_, q) {
   const times = [...new Set(r.days.flatMap((d) => d.slots.map((s) => s.time)))].sort();
   const today = todayStr();
   const cellOf = (d, t) => d.slots.find((s) => s.time === t);
+  const s0 = r.days.flatMap((d) => d.slots)[0]; const dur = s0 ? Math.round((s0.end_at - s0.start_at) / 60000) : 60;
   const cell = (d, t) => {
     if (d.closed) return '<div class="wc wc-closed"></div>';
     const s = cellOf(d, t); if (!s) return '<div class="wc wc-closed"></div>';
@@ -375,9 +404,9 @@ async function weekCalendar(_, q) {
     return `<a class="wc wc-${x.type} ${s.past ? 'wc-pastx' : ''}" href="#/bookings/${x.id}" title="${esc(x.host || x.reference)}"><span>${x.type === 'shared' ? `Open ${x.participants}/${x.capacity}` : esc((x.host || 'Privé').split(' ')[0])}</span></a>`;
   };
   view.innerHTML = `<div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-private"></i>Privé</span><span><i class="lg wc-shared"></i>Open sessie</span><span><i class="lg wc-blocked"></i>Geblokkeerd</span><span><i class="lg wc-company"></i>Vaste uren bedrijf (vast tot opzegging)</span><span class="muted">↻ = vaste blokkering · klik of sleep over vrije uren om te blokkeren</span></div>
-    <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
+    <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:96px repeat(7, minmax(92px, 1fr))">
       <div class="wc-h"></div>${r.days.map((d) => `<a class="wc-h ${d.date === today ? 'today' : ''}" href="#/calendar?view=day&date=${d.date}"><span>${fmt.dayShort(dateNoon(d.date)).split(' ')[0]}</span><b>${fmt.dom(dateNoon(d.date))}</b></a>`).join('')}
-      ${times.map((t) => `<div class="wc-t">${t}</div>${r.days.map((d) => cell(d, t)).join('')}`).join('')}
+      ${times.map((t) => `<div class="wc-t">${tRange(t, dur)}</div>${r.days.map((d) => cell(d, t)).join('')}`).join('')}
     </div></div>
     <div class="wc-bar hidden" id="wcBar">
       <div class="grow"><b id="wcCount"></b><div class="muted tiny" id="wcSub"></div></div>
@@ -432,11 +461,11 @@ async function dayPlanner(_, q) {
     if (x && x.type === 'blocked') {
       const label = x.company ? `Vaste sessie <b style="font-weight:500">${esc(x.company)}</b>` : '<b style="font-weight:500">Geblokkeerd</b>';
       const note = x.notes && !['Blocked', 'Reserved for company'].includes(x.notes) ? ` <span class="muted small">· ${esc(x.notes)}</span>` : '';
-      return `<div class="day-slot blocked ${x.company ? 'company' : ''} ${s.past ? 'past' : ''}"><div class="display" style="font-size:24px">${s.time}</div>
+      return `<div class="day-slot blocked ${x.company ? 'company' : ''} ${s.past ? 'past' : ''}"><div class="display" style="font-size:22px;white-space:nowrap">${tRange(s.time, Math.round((s.end_at - s.start_at) / 60000))}</div>
         <div>${icon('lock', 14)} ${label}${note}</div>
         <div class="row" style="gap:8px">${x.recurring_id ? '<span class="badge" title="Komt uit een vaste blokkering">Vast</span>' : ''}${s.past ? '' : x.company ? `<a class="btn btn-text small" href="#/corporate/${x.corporate_account_id}/plan">Vaste uren wijzigen</a>` : `<button class="btn btn-text small" data-unblock="${x.id}">Vrijgeven</button>`}</div></div>`;
     }
-    return `<div class="day-slot ${x ? x.type : 'free'} ${s.past ? 'past' : ''}"><div class="display" style="font-size:24px">${s.time}</div>
+    return `<div class="day-slot ${x ? x.type : 'free'} ${s.past ? 'past' : ''}"><div class="display" style="font-size:22px;white-space:nowrap">${tRange(s.time, Math.round((s.end_at - s.start_at) / 60000))}</div>
       <div>${x ? `<a href="#/bookings/${x.id}"><b style="font-weight:500">${esc(x.host || x.reference)}</b> <span class="muted small">· ${x.reference}${x.type === 'shared' ? ` · ${x.participants}/${x.capacity}` : ''}</span></a>` : '<span class="small">Available</span>'}</div>
       <div class="row" style="gap:8px">${x ? `${typeB(x.type)}${statusB(x.status)}` : (s.past ? '' : `<a class="btn btn-ghost btn-sm" href="#/bookings/new?date=${date}&start=${s.start_at}">Book</a><button class="btn btn-text small" data-block="${s.time}">Blokkeren</button>`)}</div></div>`;
   }).join('')}</div>`}`;
@@ -810,15 +839,15 @@ async function corporatePlan({ id }, q = {}) {
     const s = d.slots.find((x) => x.time === t);
     if (!s) return '<div class="wc wc-closed"></div>';
     if (s.taken) return `<div class="wc wc-blocked" style="cursor:not-allowed" title="Al vast voor ${esc(s.taken)}"><span>${esc(s.taken)}</span></div>`;
-    return `<div class="wc wc-free" data-k="${d.weekday} ${t}" title="${WD[d.weekday]} ${t}–${s.end}"></div>`;
+    return `<div class="wc wc-free" data-k="${d.weekday} ${t}" title="${WD[d.weekday]} ${tRange(t, P.duration_minutes)}"></div>`;
   };
   view.innerHTML = `${q.new ? `<div class="notice" style="margin-bottom:16px">${icon('check', 18)}<div class="grow small"><b>${esc(a.name)} is aangemaakt.</b> Kies nu de vaste uren die jullie samen hebben afgesproken. Ze worden elke week automatisch geblokkeerd en blijven vast staan tot het bedrijf opzegt. <a class="gold" href="#/corporate/${id}">Later inplannen</a></div></div>` : ''}
     <div class="row wrap between" style="gap:14px;margin-bottom:16px"><div><h2 class="display" style="font-size:38px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${a.hours_per_week} u per week in het pakket</div></div>
       <div class="plan-count"><div class="display" id="pc"></div><div class="mini-track"><i id="pbar"></i></div><div class="muted tiny" id="pmsg"></div></div></div>
     <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren, maximaal ${nlNum(a.hours_per_week)} u (het pakket). Dit vaste weekrooster geldt elke week, tot het bedrijf opzegt.</span></div>
-    <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
+    <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:96px repeat(7, minmax(92px, 1fr))">
       <div class="wc-h"></div>${P.days.map((d) => `<div class="wc-h"><b style="text-transform:capitalize">${WD[d.weekday]}</b></div>`).join('')}
-      ${times.map((t) => `<div class="wc-t">${t}</div>${P.days.map((d) => cell(d, t)).join('')}`).join('')}
+      ${times.map((t) => `<div class="wc-t">${tRange(t, P.duration_minutes)}</div>${P.days.map((d) => cell(d, t)).join('')}`).join('')}
     </div></div>
     <div class="wc-bar"><div class="row wrap grow" style="gap:10px">
       <label class="field" style="width:170px"><span>Vanaf</span><input class="input" type="date" id="pFrom" value="${todayStr()}"></label>
@@ -927,7 +956,7 @@ async function settings() {
         <p class="muted tiny" style="margin:0">Changes apply to new bookings. Existing reservations keep the price and VAT rate they were booked with.</p><button class="btn btn-gold btn-sm">Save pricing</button></form>
       <form class="card stack" data-g="booking" style="--gap:12px"><span class="panel-title">Booking rules</span><div class="grid grid-2">
         ${num('booking', 'duration_minutes', 'Session duration (min)')}${num('booking', 'slot_interval_minutes', 'Slot interval (min)')}${num('booking', 'max_participants', 'Max participants (open)')}${num('booking', 'horizon_days', 'Book ahead (days)')}${num('booking', 'min_notice_minutes', 'Minimum notice (min)')}${num('booking', 'shared_join_cutoff_minutes', 'Join cut-off before start (min)')}</div><button class="btn btn-gold btn-sm">Save rules</button></form>
-      <form class="card stack" data-g="opening_hours" style="--gap:6px"><span class="panel-title">Opening hours</span>${days.map((d) => `<div class="hours-row"><span class="small" style="text-transform:capitalize">${d}</span><input class="input" type="time" name="${d}.open" value="${S.opening_hours[d].open}"><input class="input" type="time" name="${d}.close" value="${S.opening_hours[d].close}"><label class="row tiny" style="gap:6px"><input type="checkbox" name="${d}.closed" ${S.opening_hours[d].closed ? 'checked' : ''}>Closed</label></div>`).join('')}<button class="btn btn-gold btn-sm">Save hours</button></form>
+      <form class="card stack" data-g="opening_hours" style="--gap:6px"><div class="row between"><span class="panel-title">Opening hours</span><button type="button" class="btn btn-text small" id="open247">24/7 open</button></div><p class="muted tiny" style="margin:0">Sluiting 00:00 = middernacht (einde van de dag). 00:00 – 00:00 = de hele dag open.</p>${days.map((d) => `<div class="hours-row"><span class="small" style="text-transform:capitalize">${d}</span><input class="input" type="time" name="${d}.open" value="${S.opening_hours[d].open}"><input class="input" type="time" name="${d}.close" value="${S.opening_hours[d].close === '24:00' ? '00:00' : S.opening_hours[d].close}"><label class="row tiny" style="gap:6px"><input type="checkbox" name="${d}.closed" ${S.opening_hours[d].closed ? 'checked' : ''}>Closed</label></div>`).join('')}<button class="btn btn-gold btn-sm">Save hours</button></form>
       <form class="card stack" data-g="cancellation" style="--gap:12px"><span class="panel-title">Cancellation &amp; refunds</span><div class="grid grid-2">
         ${num('cancellation', 'full_refund_hours', 'Full refund if ≥ hours before')}${num('cancellation', 'partial_refund_hours', 'Partial refund if ≥ hours before')}${num('cancellation', 'partial_refund_percent', 'Partial refund %')}${num('cancellation', 'corporate_restore_hours', 'Company hours restored if ≥ hours')}</div><button class="btn btn-gold btn-sm">Save policy</button></form>
       <form class="card stack" data-g="goals" style="--gap:12px"><span class="panel-title">Doelen &amp; kosten (excl. btw)</span><div class="grid grid-2">
@@ -953,6 +982,8 @@ async function settings() {
       <div class="card stack" style="--gap:12px"><span class="panel-title">Sample data</span><p class="muted small" style="margin:0">Sample customers, bookings and payments are flagged "sample". Remove them before going live.</p><button class="btn btn-danger btn-sm" id="clr">Remove all sample data</button></div>
     </div>
     <p class="muted small" style="margin-top:16px">Corporate packages are managed under <a class="gold" href="#/corporate">Corporate</a>; discount and loyalty rules under <a class="gold" href="#/discounts">Discounts</a>.</p>`;
+  const o247 = $('#open247');
+  if (o247) o247.onclick = () => { const f = o247.closest('form'); f.querySelectorAll('input[type=time]').forEach((i) => { i.value = '00:00'; }); f.querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = false; }); toast('Alle dagen op 00:00 – 00:00 gezet. Klik Save hours.'); };
   view.querySelectorAll('form[data-g]').forEach((f) => f.onsubmit = (e) => {
     e.preventDefault();
     const g = f.dataset.g; const body = {};

@@ -25,13 +25,14 @@ const DEFAULTS = {
     presets_cents: [2000, 4000, 8000, 16000],
   },
   opening_hours: {
-    mon: { open: '06:00', close: '23:00', closed: false },
-    tue: { open: '06:00', close: '23:00', closed: false },
-    wed: { open: '06:00', close: '23:00', closed: false },
-    thu: { open: '06:00', close: '23:00', closed: false },
-    fri: { open: '06:00', close: '23:00', closed: false },
-    sat: { open: '07:00', close: '21:00', closed: false },
-    sun: { open: '08:00', close: '20:00', closed: false },
+    // open 24/7: 00:00 until 24:00 (midnight) every day
+    mon: { open: '00:00', close: '24:00', closed: false },
+    tue: { open: '00:00', close: '24:00', closed: false },
+    wed: { open: '00:00', close: '24:00', closed: false },
+    thu: { open: '00:00', close: '24:00', closed: false },
+    fri: { open: '00:00', close: '24:00', closed: false },
+    sat: { open: '00:00', close: '24:00', closed: false },
+    sun: { open: '00:00', close: '24:00', closed: false },
   },
   cancellation: {
     full_refund_hours: 4,         // cancel >= 4 h before: automatic full refund to the wallet
@@ -138,6 +139,7 @@ function validate(key, v) {
         const x = { ...d[day], ...(o[day] || {}) };
         x.closed = !!x.closed;
         if (!/^\d{2}:\d{2}$/.test(x.open) || !/^\d{2}:\d{2}$/.test(x.close)) fail(400, `Invalid hours for ${day}`);
+        if (x.close === '00:00') x.close = '24:00'; // closing at 00:00 = midnight, the end of the day
         if (!x.closed && hm(x.close) <= hm(x.open)) fail(400, `Closing time must be after opening time (${day})`);
         o[day] = { open: x.open, close: x.close, closed: x.closed };
       }
@@ -203,6 +205,11 @@ function ensureDefaults() {
     if (!get('SELECT 1 FROM settings WHERE key = ?', k)) {
       run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', k, JSON.stringify(v), Date.now());
     }
+  }
+  // one-time switch to 24/7 opening (the owner's decision); later changes in Settings are kept
+  if (!get("SELECT 1 FROM settings WHERE key = '_migration_open_24_7'")) {
+    run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(DEFAULTS.opening_hours), Date.now(), 'opening_hours');
+    run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_open_24_7', '1', Date.now());
   }
   cache.clear();
 }

@@ -37,7 +37,9 @@ if (cfg) {
 
   // opening hours
   const names = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
-  $('#hoursList').innerHTML = Object.entries(cfg.opening_hours).map(([d, h]) => `<div class="row between" style="max-width:180px"><span class="muted">${names[d]}</span><span>${h.closed ? 'Closed' : `${h.open} – ${h.close}`}</span></div>`).join('');
+  const allDay = Object.values(cfg.opening_hours).every((h) => !h.closed && h.open === '00:00' && h.close === '24:00');
+  if (allDay) $('#hoursList').innerHTML = '<div><b style="font-weight:500;color:var(--gold-2,#C5A45A)">Open 24/7</b></div><div class="muted">Every day, day and night</div>';
+  else $('#hoursList').innerHTML = Object.entries(cfg.opening_hours).map(([d, h]) => `<div class="row between" style="max-width:180px"><span class="muted">${names[d]}</span><span>${h.closed ? 'Closed' : `${h.open} – ${h.close}`}</span></div>`).join('');
 
   // packages
   $('#packages').innerHTML = cfg.packages.map((p, i) => `

@@ -171,7 +171,7 @@ function earnings(from, to) {
 }
 /** Day / week / month view: per-day earnings (private, companies earned, companies expected) and the goal for the period. */
 function earningsView(kind, date, now = Date.now()) {
-  const { g, steps, bad } = goalSteps();
+  const { g, steps, bad, exVat } = goalSteps();
   let fromD; let toD; let label;
   if (kind === 'day') { fromD = date; toD = addDays(date, 1); }
   else if (kind === 'week') { fromD = weekStart(date); toD = addDays(fromD, 7); }
@@ -186,7 +186,15 @@ function earningsView(kind, date, now = Date.now()) {
   const per = kind === 'month' ? 'month_cents' : 'week_cents';
   const scale = kind === 'day' ? 1 / g.open_days_per_week : 1;
   label = kind;
-  return { kind, from: fromD, to: addDays(toD, -1), label, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals,
+  // Occupancy (bezetting): booked + planned hours ÷ every bookable hour in the period (opening hours, 24/7 = 24 h a day)
+  let open_hours = 0;
+  for (let d = fromD; d < toD; d = addDays(d, 1)) open_hours += B.daySlots(d).reduce((t, x) => t + (x.end_at - x.start_at) / 3600000, 0);
+  const booked_hours = Math.round((totals.private.hours + totals.company.hours) * 100) / 100;
+  const pct = (h) => (open_hours ? Math.round((h / open_hours) * 1000) / 10 : 0);
+  const occupancy = { open_hours, booked_hours, private_hours: totals.private.hours, company_hours: totals.company.hours, pct: pct(booked_hours),
+    price_ex_vat_cents: exVat,
+    steps: steps.map((x) => { const need = exVat ? Math.round(x[per] * scale) / exVat : 0; return { key: x.key, label: x.label, hours: Math.round(need * 10) / 10, pct: pct(need) }; }) };
+  return { kind, from: fromD, to: addDays(toD, -1), label, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals, occupancy,
     steps: steps.map((x) => ({ key: x.key, label: x.label, sub: x.sub, cents: Math.round(x[per] * scale) })),
     bad_cents: Math.round(bad[per] * scale) };
 }

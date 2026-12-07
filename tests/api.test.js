@@ -684,6 +684,10 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   assert.equal(v.steps.length, 4);
   // day and week views
   assert.equal((await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.days.length, 7);
+  const wk = (await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.occupancy;
+  assert.equal(wk.open_hours, 7 * 24, 'open 24/7: every hour of the week is bookable');
+  assert.ok(wk.steps[0].pct > 0 && wk.steps[0].pct < 100, 'break-even occupancy is a percentage');
+  assert.equal(wk.pct, Math.round((wk.booked_hours / wk.open_hours) * 1000) / 10);
   assert.equal((await admin('GET', `/api/admin/earnings?kind=day&date=${next}`)).body.days.length, 1);
   // overview carries the month view; goals use the same figure
   const o = (await admin('GET', '/api/admin/overview')).body;

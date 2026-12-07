@@ -72,7 +72,13 @@ Everything that is booked or planned counts at once, on the day of the session, 
 - **Bedrijven**: every fixed company hour in the planning is worth its share of the package: monthly price excl. VAT ÷ the company's fixed hours in that calendar month, on its day, paid or not (payment status is under Betalingen bedrijven).
 - **Totaal**, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
+- **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), in a gold gauge. The marks on the gauge are the occupancy you need for each step: break-even % = break-even amount ÷ hourly price excl. VAT ÷ open hours. The status reads *Uit de kosten* once break-even is reached, otherwise how many hours are still missing.
+
 The week and month ratings of the goals panel use the same figure. The VAT overview below (based on payments) is for the VAT return.
+
+## Opening hours
+
+PRIVORA is open 24/7 by default (every day 00:00–24:00; existing installs were switched once). Settings → Opening hours has a **24/7 open** button; a closing time of 00:00 means midnight. The calendar and day planner show every slot as start – end (10:00 – 11:00).
 
 ## Company payments (admin overview)
 
