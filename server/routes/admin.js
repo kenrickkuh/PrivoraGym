@@ -246,13 +246,39 @@ r.post('/block-range', (req, res) => {
   res.status(201).json(B.blockRange(req.user, { date: b.date, from: b.from, to: b.to, notes: clean(b.notes, 300), corporate_account_id: b.corporate_account_id }));
 });
 r.delete('/block/:id', (req, res) => { B.unblock(req.user, Number(req.params.id)); res.json({ ok: true }); });
+r.post('/block-many', (req, res) => {
+  const b = req.body || {};
+  res.status(201).json(B.blockMany(req.user, { start_ats: b.start_ats, notes: clean(b.notes, 300), corporate_account_id: b.corporate_account_id }));
+});
+r.post('/unblock-many', (req, res) => { res.json(B.unblockMany(req.user, req.body?.ids)); });
+const companiesWithHours = () => all(`SELECT a.id, a.name, p.hours_per_week, p.name package_name,
+    (SELECT COALESCE(SUM((CAST(substr(end_time,1,2) AS INTEGER)*60 + CAST(substr(end_time,4,2) AS INTEGER)) - (CAST(substr(start_time,1,2) AS INTEGER)*60 + CAST(substr(start_time,4,2) AS INTEGER))),0)
+       FROM recurring_blocks b WHERE b.corporate_account_id=a.id AND b.active=1) planned_minutes_per_week
+  FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.status != 'cancelled' ORDER BY a.name`);
+/** Week calendar: 7 days × slots with what occupies each slot. */
+r.get('/week', (req, res) => {
+  const start = weekStart(isDateStr(req.query.date) ? req.query.date : localDate(Date.now()));
+  const now = Date.now();
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = addDays(start, i);
+    const slots = B.daySlots(date);
+    if (!slots.length) return { date, closed: true, slots: [] };
+    const res2 = all(`SELECT r.id, r.reference, r.type, r.status, r.capacity, r.notes, r.recurring_id, r.corporate_account_id, r.start_at, r.end_at,
+        (SELECT name FROM corporate_accounts a WHERE a.id=r.corporate_account_id) company,
+        (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed')) participants,
+        (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed') ORDER BY p.is_host DESC LIMIT 1) host
+      FROM reservations r WHERE r.status IN ('pending','confirmed') AND r.start_at < ? AND r.end_at > ?`, slots[slots.length - 1].end_at, slots[0].start_at);
+    return { date, closed: false, slots: slots.map((s) => ({ ...s, past: s.start_at <= now, reservation: res2.find((x) => x.start_at < s.end_at && x.end_at > s.start_at) || null })) };
+  });
+  res.json({ start, days, companies: companiesWithHours() });
+});
 r.get('/recurring-blocks', (req, res) => {
   res.json({
     rules: all(`SELECT b.*, a.name company,
         (SELECT COUNT(*) FROM reservations r WHERE r.recurring_id=b.id AND r.status='confirmed' AND r.start_at > ?) upcoming
       FROM recurring_blocks b LEFT JOIN corporate_accounts a ON a.id=b.corporate_account_id WHERE b.active=1
       ORDER BY CASE b.weekday WHEN 'mon' THEN 1 WHEN 'tue' THEN 2 WHEN 'wed' THEN 3 WHEN 'thu' THEN 4 WHEN 'fri' THEN 5 WHEN 'sat' THEN 6 ELSE 7 END, b.start_time`, Date.now()),
-    companies: all("SELECT id, name FROM corporate_accounts WHERE status != 'cancelled' ORDER BY name"),
+    companies: companiesWithHours(),
   });
 });
 r.post('/recurring-blocks', (req, res) => { res.status(201).json(B.createRecurring(req.user, req.body || {})); });

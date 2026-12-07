@@ -64,7 +64,8 @@ r.get('/me/dashboard', (req, res) => {
     quick_slots: [...slotsToday.map((s) => ({ ...s, date: today })), ...tomorrow.map((s) => ({ ...s, date: addDays(today, 1) }))].slice(0, 6),
     open_sessions: B.openSessions(u.id, 7).filter((s) => !s.mine).slice(0, 4),
     discounts: D.activeCodesFor(u.id),
-    corporate: m ? { company: m.name, package: m.package_name, role: m.employee_role, balance: C.balance(m.id, today) } : null,
+    corporate: m ? { company: m.name, package: m.package_name, role: m.employee_role,
+      next_session: get("SELECT start_at, end_at FROM reservations WHERE corporate_account_id=? AND type='blocked' AND status='confirmed' AND end_at > ? ORDER BY start_at LIMIT 1", m.id, Date.now()) || null } : null,
     stats: {
       sessions: get("SELECT COUNT(*) n FROM reservation_participants rp JOIN reservations r ON r.id=rp.reservation_id WHERE rp.user_id=? AND rp.status='confirmed' AND r.end_at < ?", u.id, now).n,
       upcoming: upcoming.length,
@@ -240,10 +241,10 @@ r.get('/corporate/me', (req, res) => {
   const isAdmin = m.employee_role === 'admin';
   res.json({
     membership: { company: m.name, package: m.package_name, role: m.employee_role, status: m.status },
-    balance: s.balance,
+    sessions: s.sessions,
+    hours_per_week: s.account.hours_per_week,
     account: isAdmin ? s.account : { name: s.account.name, package_name: s.account.package_name, hours_per_week: s.account.hours_per_week, employee_code: s.account.employee_code, employee_discount_bp: s.account.employee_discount_bp, current_period_end: s.account.current_period_end },
     employees: isAdmin ? s.employees : undefined,
-    usage: isAdmin ? s.usage : s.usage.filter((u) => u.user_id === req.user.id),
     reservations: isAdmin ? s.reservations : undefined,
     invoices: isAdmin ? s.invoices : undefined,
   });

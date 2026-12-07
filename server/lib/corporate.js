@@ -102,7 +102,10 @@ function accountSummary(accountId) {
   const reservations = all(`SELECT r.id, r.reference, r.type, r.status, r.start_at, r.end_at, rp.corporate_minutes, p.first_name, p.last_name
     FROM reservation_participants rp JOIN reservations r ON r.id=rp.reservation_id LEFT JOIN customer_profiles p ON p.user_id=rp.user_id
     WHERE rp.corporate_account_id=? AND rp.status IN ('confirmed','cancelled') ORDER BY r.start_at DESC LIMIT 100`, accountId);
-  return { account: a, balance: b, employees, usage, invoices, reservations };
+  // fixed company sessions: slots the owner blocked for this company
+  const sessions = all(`SELECT id, reference, start_at, end_at, notes, recurring_id FROM reservations
+    WHERE corporate_account_id=? AND type='blocked' AND status='confirmed' AND end_at > ? ORDER BY start_at LIMIT 60`, accountId, Date.now());
+  return { account: a, balance: b, employees, usage, invoices, reservations, sessions };
 }
 
 module.exports = { membershipFor, balance, debit, credit, syncEmployeeCode, createInvoice, renewDue, accountSummary, addMonths };

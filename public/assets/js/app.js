@@ -198,7 +198,7 @@ async function invitePage({ token }) {
   let inv;
   try { inv = await api('GET', `/api/auth/invite/${token}`); } catch (err) { authShell(`<h1 class="display" style="font-size:40px">Invitation unavailable</h1><p class="muted">${esc(err.message)}</p>`); return; }
   authShell(`<div class="eyebrow">Corporate membership</div><h1 class="display" style="font-size:46px;margin:14px 0 10px">${esc(inv.company)} invited you.</h1>
-    <p class="muted">Join their <b class="gold">${esc(inv.package)}</b> package and book private sessions with company hours. Invitation for <b style="color:#fff">${esc(inv.email)}</b>.</p>
+    <p class="muted">Join their <b class="gold">${esc(inv.package)}</b> package. Your company's training sessions are fixed time slots agreed with Privora. Invitation for <b style="color:#fff">${esc(inv.email)}</b>.</p>
     ${state.me ? `<button class="btn btn-gold btn-block btn-lg" id="acc" style="margin-top:20px">Accept invitation</button>` :
     `<div class="stack" style="margin-top:20px;--gap:10px"><a class="btn btn-gold btn-block btn-lg" href="#/register?next=${encodeURIComponent(`/invite/${token}`)}">Create account</a><a class="btn btn-ghost btn-block" href="#/login?next=${encodeURIComponent(`/invite/${token}`)}">I already have an account</a></div>`}`);
   $('#acc') && ($('#acc').onclick = (e) => busy(e.target, async () => {
@@ -240,9 +240,9 @@ const homePage = requireLogin(async () => {
     ${d.open_sessions.length ? `<div class="section-title"><h2>Open sessions</h2><a href="#/book?mode=open" class="small gold">View all</a></div>
       <div class="stack" style="--gap:10px">${d.open_sessions.map(openSessionCard).join('')}</div>` : ''}
 
-    ${d.corporate ? `<div class="section-title"><h2>Company hours</h2><a href="#/company" class="small gold">Details</a></div>
-      <a class="card card-link row" href="#/company" style="gap:18px">${icon('building', 26)}<div class="grow"><div class="h4">${esc(d.corporate.company)} · ${esc(d.corporate.package)}</div>
-      <div class="muted small">${hrs(d.corporate.balance.minutes_available)} of ${hrs(d.corporate.balance.minutes_allotted)} left this week</div></div>${icon('chevron', 18)}</a>` : ''}
+    ${d.corporate ? `<div class="section-title"><h2>Company sessions</h2><a href="#/company" class="small gold">Details</a></div>
+      <a class="card card-link row" href="#/company" style="gap:18px;display:flex;align-items:center">${icon('building', 26)}<div class="grow"><div class="h4">${esc(d.corporate.company)} · ${esc(d.corporate.package)}</div>
+      <div class="muted small">${d.corporate.next_session ? `<span>Next fixed session</span> · ${fmt.dayShort(d.corporate.next_session.start_at)} · ${fmt.time(d.corporate.next_session.start_at)}` : 'No fixed sessions planned yet'}</div></div>${icon('chevron', 18)}</a>` : ''}
 
     ${d.discounts.length ? `<div class="section-title"><h2>Your codes</h2><a href="#/profile/codes" class="small gold">All codes</a></div>
       <div class="stack" style="--gap:10px">${d.discounts.slice(0, 3).map(codeChip).join('')}</div>` : ''}
@@ -349,7 +349,7 @@ function slotRow(s) {
   const off = ['booked', 'full', 'unavailable', 'past'].includes(s.status);
   let meta = ''; let price = '';
   switch (s.status) {
-    case 'available': meta = s.company_slot ? '<span class="gold">Reserved for your company</span>' : 'Private or open'; price = eur(s.price_cents); break;
+    case 'available': meta = 'Private or open'; price = eur(s.price_cents); break;
     case 'joinable': meta = `Open session · ${s.participants}/${s.capacity}${capacityDots(s.participants, s.capacity)}`; price = `Join ${eur(s.join_price_cents)}`; break;
     case 'mine': meta = '<span class="gold">Your booking</span>'; price = icon('chevron', 18); break;
     case 'full': meta = 'Open session · full'; price = '—'; break;
@@ -427,8 +427,7 @@ function afterTopup(balance) {
 }
 
 async function openCreateSheet(slot) {
-  const membership = state.corporate;
-  const st = { type: 'private', code: '', use_corporate: false, quote: null };
+  const st = { type: 'private', code: '', quote: null };
   const max = state.cfg?.max_participants || 4;
   sheet(`<div class="stack" style="--gap:18px" id="cs">
     <div><div class="eyebrow">${esc(relDay(fmtDate(slot.start_at)))}</div><h3 class="h3" style="margin-top:8px">${fmt.day(slot.start_at)}</h3><div class="muted">${slot.time} – ${fmt.time(slot.end_at)} · ${state.cfg?.duration_minutes || 60} minutes</div></div>
@@ -438,7 +437,6 @@ async function openCreateSheet(slot) {
         <div id="splitInfo" class="hidden"><div class="split-table">${Array.from({ length: max }, (_, i) => `<div class="${i === 0 ? 'hl' : ''}">${i + 1} ${i ? 'people' : 'person'}<b>${eur(Math.floor(slot.price_cents / (i + 1)))}</b></div>`).join('')}</div>
         <p class="muted tiny" style="margin:10px 0 0">You pay ${eur(slot.price_cents)} now. Each time someone joins, your share drops and the difference goes straight back to your wallet.</p></div></button>
     </div>
-    ${membership ? `<label class="row card card-flat" style="padding:14px 16px;gap:14px;cursor:pointer" id="corpRow"><span class="grow"><span class="h4" style="display:block">Use company hours</span><span class="muted small" id="corpInfo">${esc(membership.company)}</span></span><span class="switch"><input type="checkbox" id="useCorp"><i></i></span></label>` : ''}
     <div id="codeBox"><div class="input-group"><input class="input" id="code" placeholder="Discount code" autocomplete="off" style="text-transform:uppercase"><button class="btn btn-ghost" id="applyCode">Apply</button></div><div class="form-error" id="codeErr" style="margin-top:6px"></div></div>
     <div class="card card-flat" id="price" style="padding:16px 18px"><div class="skeleton" style="height:120px"></div></div>
     <div class="muted tiny">${policyLine()}</div>
@@ -449,7 +447,7 @@ async function openCreateSheet(slot) {
       const refresh = async () => {
         $('#codeErr', el).textContent = '';
         try {
-          const qr = await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.use_corporate ? '' : st.code, use_corporate: st.use_corporate });
+          const qr = await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.code });
           st.quote = qr.quote; st.balance = qr.wallet_balance_cents;
         } catch (err) {
           if (err.code && err.code.startsWith('discount')) { $('#codeErr', el).textContent = err.message; st.code = ''; return refresh(); }
@@ -457,28 +455,23 @@ async function openCreateSheet(slot) {
         }
         const q = st.quote;
         $('#price', el).innerHTML = priceRows(q);
-        if (q.corporate) $('#corpInfo', el).textContent = `${q.corporate.company} · ${hrs(q.corporate.minutes_available)} left this week`;
         const btn = $('#confirm', el);
-        btn.disabled = q.corporate ? !q.corporate.sufficient : false;
-        btn.textContent = q.corporate ? (q.corporate.sufficient ? 'Confirm with company hours' : 'Not enough company hours this week') : q.total_cents === 0 ? 'Confirm booking' : `Confirm & pay ${eur(q.total_cents)}`;
+        btn.disabled = false;
+        btn.textContent = q.total_cents === 0 ? 'Confirm booking' : `Confirm & pay ${eur(q.total_cents)}`;
         walletPanel(el, q, st.balance, 'Pay', `/book?date=${fmtDate(slot.start_at)}&slot=${slot.start_at}`);
       };
       el.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => {
         st.type = b.dataset.type;
         el.querySelectorAll('[data-type]').forEach((x) => x.classList.toggle('active', x === b));
         $('#splitInfo', el).classList.toggle('hidden', st.type !== 'shared');
-        if (st.type === 'shared' && st.use_corporate) { st.use_corporate = false; $('#useCorp', el).checked = false; $('#codeBox', el).classList.remove('hidden'); }
-        if ($('#corpRow', el)) $('#corpRow', el).classList.toggle('hidden', st.type === 'shared');
         refresh();
       });
-      const uc = $('#useCorp', el);
-      if (uc) uc.onchange = () => { st.use_corporate = uc.checked; $('#codeBox', el).classList.toggle('hidden', uc.checked); refresh(); };
       $('#applyCode', el).onclick = () => { st.code = $('#code', el).value.trim(); refresh(); };
       $('#code', el).onkeydown = (e) => { if (e.key === 'Enter') { st.code = e.target.value.trim(); refresh(); } };
       $('#confirm', el).onclick = (e) => busy(e.target, async () => {
         if (e.target.dataset.topup) { try { await startTopup(Number(e.target.dataset.topup), e.target.dataset.resume); close(); } catch (err) { toastErr(err); } return; }
         try {
-          const r = await api('POST', '/api/bookings', { start_at: slot.start_at, type: st.type, code: st.use_corporate ? '' : st.code, use_corporate: st.use_corporate });
+          const r = await api('POST', '/api/bookings', { start_at: slot.start_at, type: st.type, code: st.code });
           close(); afterBooking(r);
         } catch (err) {
           toastErr(err);
@@ -881,13 +874,14 @@ const companyPage = requireLogin(async () => {
   loading();
   const r = await api('GET', '/api/corporate/me');
   if (!r.membership) { view.innerHTML = `<div class="empty"><div class="ico">${icon('building', 22)}</div>You're not linked to a company package.<br><a href="/#corporate" class="btn btn-outline btn-sm" style="margin-top:14px">About corporate memberships</a></div>`; return; }
-  const bal = r.balance;
-  const p = bal.minutes_allotted ? Math.round((bal.minutes_used / bal.minutes_allotted) * 100) : 0;
   const isAdmin = r.membership.role === 'admin';
+  // merge back-to-back hours (same day, same note) into one session: 12:00–13:00 + 13:00–14:00 = 12:00–14:00
+  const ses = (r.sessions || []).reduce((out, x) => { const l = out[out.length - 1]; if (l && l.end_at === x.start_at && (l.notes || '') === (x.notes || '')) l.end_at = x.end_at; else out.push({ ...x }); return out; }, []);
   view.innerHTML = `<div class="fade-in"><div class="eyebrow" style="margin-top:12px">${esc(r.membership.package)} package</div><h1 class="display" style="font-size:42px;margin:10px 0 20px">${esc(r.membership.company)}</h1>
-    <div class="card row" style="gap:22px"><div class="ring" style="--p:${p}"><div><div class="display" style="font-size:30px">${hrs(bal.minutes_available)}</div><div class="muted tiny">left this week</div></div></div>
-      <div class="grow"><div class="kv"><span>Weekly allowance</span><span>${hrs(bal.minutes_allotted)}</span></div><div class="kv"><span>Used</span><span>${hrs(bal.minutes_used)}</span></div><div class="kv"><span>Week of</span><span>${fmt.date(dateNoon(bal.week_start))}</span></div></div></div>
-    <a href="#/book" class="btn btn-gold btn-block" style="margin-top:14px">Book with company hours</a>
+    <div class="card row" style="gap:18px">${icon('calendar', 26)}<div class="grow"><div class="h4">${r.hours_per_week ? `${r.hours_per_week} h per week` : 'Fixed sessions'}</div>
+      <div class="muted small">Your company's sessions are fixed time slots agreed with Privora. They are reserved for your company and cannot be booked or moved in the app.</div></div></div>
+    <div class="section-title"><h2>Fixed company sessions</h2></div>
+    <div class="card" style="padding:0 18px"><div class="list">${ses.length ? ses.slice(0, 8).map((x) => `<div class="list-row"><div class="grow"><div>${fmt.dayShort(x.start_at)} · ${fmt.time(x.start_at)} – ${fmt.time(x.end_at)}</div>${x.notes ? `<div class="muted tiny">${esc(x.notes)}</div>` : ''}</div>${x.recurring_id ? '<span class="badge badge-gold">Weekly</span>' : ''}</div>`).join('') : '<div class="list-row muted">No fixed sessions planned yet. Privora schedules them together with your company.</div>'}</div></div>
     ${r.account.employee_code ? `<div class="section-title"><h2>Employee discount</h2></div>${codeChip({ code: r.account.employee_code, label: `${r.account.employee_discount_bp / 100}% off individual bookings`, visibility: 'corporate' })}` : ''}
     ${isAdmin ? `
       <div class="section-title"><h2>Employees</h2><span class="small muted">${r.employees.filter((e) => e.status === 'active').length} active</span></div>
@@ -898,11 +892,9 @@ const companyPage = requireLogin(async () => {
       <div class="section-title"><h2>Company reservations</h2></div>
       <div class="card" style="padding:0 18px"><div class="list">${r.reservations.length ? r.reservations.slice(0, 15).map((x) => `<div class="list-row"><div class="grow"><div>${fmt.dayShort(x.start_at)} · ${fmt.time(x.start_at)}</div><div class="muted tiny">${esc(x.first_name)} ${esc(x.last_name)} · ${esc(x.reference)}</div></div><span class="badge ${x.status === 'cancelled' ? 'badge-err' : ''}">${esc(x.status)}</span></div>`).join('') : '<div class="list-row muted">No reservations yet.</div>'}</div></div>
       <div class="section-title"><h2>Invoices</h2></div>
-      <div class="card" style="padding:0 18px"><div class="list">${r.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · excl. VAT ${eur(i.net_cents)}</div></div><div class="center"><div>${eur(i.amount_cents)}</div><span class="badge ${i.status === 'paid' ? 'badge-ok' : 'badge-gold'}">${esc(i.status)}</span></div></div>`).join('')}</div></div>` : ''}
-    <div class="section-title"><h2>${isAdmin ? 'Usage history' : 'My usage'}</h2></div>
-    <div class="card" style="padding:0 18px"><div class="list">${r.usage.length ? r.usage.slice(0, 20).map((u) => `<div class="list-row"><div class="grow"><div>${u.reference ? `${fmt.dayShort(u.start_at)} · ${fmt.time(u.start_at)}` : esc(u.note)}</div><div class="muted tiny">${esc(u.first_name || '')} · ${esc(u.note || '')}</div></div><span class="${u.minutes < 0 ? 'gold' : ''}">${u.minutes < 0 ? '+' : '−'}${hrs(Math.abs(u.minutes))}</span></div>`).join('') : '<div class="list-row muted">No usage yet.</div>'}</div></div></div>`;
+      <div class="card" style="padding:0 18px"><div class="list">${r.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · excl. VAT ${eur(i.net_cents)}</div></div><div class="center"><div>${eur(i.amount_cents)}</div><span class="badge ${i.status === 'paid' ? 'badge-ok' : 'badge-gold'}">${esc(i.status)}</span></div></div>`).join('')}</div></div>` : ''}</div>`;
   $('#inv') && ($('#inv').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('POST', '/api/corporate/invite', { email: e.target.email.value }); toast('Invitation sent'); companyPage(); } catch (err) { toastErr(err); } }); });
-  view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They will no longer be able to book with company hours.', confirm: 'Remove', danger: true })) { await api('POST', `/api/corporate/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); companyPage(); } });
+  view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They will no longer be part of your company package.', confirm: 'Remove', danger: true })) { await api('POST', `/api/corporate/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); companyPage(); } });
 });
 
 // ------------------------------------------------------------------ routes

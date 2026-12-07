@@ -310,7 +310,7 @@ test('admin: wallet adjustment, card cash-out, wallet booking for a customer', a
   assert.ok(fin.wallet.outstanding_cents >= 0);
 });
 
-test('corporate: credits deducted, balance enforced, ELITE employee code', async () => {
+test('corporate: company hours are fixed sessions, ELITE employee code', async () => {
   const admin = client();
   let r = await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
   assert.equal(r.status, 200);
@@ -325,20 +325,22 @@ test('corporate: credits deducted, balance enforced, ELITE employee code', async
   const token = inviteMail.body_text.match(/#\/invite\/([\w-]+)/)[1];
   r = await emp('POST', '/api/auth/accept-invite', { token });
   assert.equal(r.status, 200);
-  // Bronze = 2h/week: two bookings OK, third in the same week refused
+  // company hours are fixed sessions planned by the owner: employees cannot book with them
   const d2 = util.addDays(date, 1);
-  const s1 = util.localToUtc(d2, 9 * 60), s2 = util.localToUtc(d2, 11 * 60), s3 = util.localToUtc(d2, 13 * 60);
+  const s1 = util.localToUtc(d2, 9 * 60);
+  r = await emp('POST', '/api/bookings/quote', { start_at: s1, type: 'private', use_corporate: true });
+  assert.equal(r.status, 400); assert.equal(r.body.code, 'corporate_fixed');
   r = await emp('POST', '/api/bookings', { start_at: s1, type: 'private', use_corporate: true });
-  assert.equal(r.status, 201); assert.equal(r.body.confirmed, true); assert.equal(r.body.payment, null);
-  if (util.weekStart(d2) === util.weekStart(util.localDate(s2))) {
-    r = await emp('POST', '/api/bookings', { start_at: s2, type: 'private', use_corporate: true });
-    assert.equal(r.status, 201);
-    r = await emp('POST', '/api/bookings', { start_at: s3, type: 'private', use_corporate: true });
-    assert.equal(r.status, 409); assert.equal(r.body.code, 'corporate_balance');
-  }
+  assert.equal(r.status, 400); assert.equal(r.body.code, 'corporate_fixed');
+  r = await admin('POST', '/api/admin/block', { start_at: s1, corporate_account_id: accId, notes: 'Teamtraining' });
+  assert.equal(r.status, 201);
   const corp = (await emp('GET', '/api/corporate/me')).body;
   assert.equal(corp.membership.role, 'admin');
-  assert.ok(corp.balance.minutes_used >= 60);
+  assert.equal(corp.balance, undefined);
+  assert.equal(corp.hours_per_week, bronze.hours_per_week);
+  assert.ok(corp.sessions.some((x) => x.start_at === s1));
+  const home = (await emp('GET', '/api/me/dashboard')).body;
+  assert.equal(home.corporate.next_session.start_at, s1);
   // upgrade to ELITE -> employee code with 15% appears
   r = await admin('PATCH', `/api/admin/corporate/accounts/${accId}`, { package_id: elite.id });
   const codes = (await emp('GET', '/api/me/discounts')).body.discounts;
@@ -436,7 +438,7 @@ test('admin revenue: an open session counts once at its full price, settlements 
   assert.ok(!tx.refunds.some((x) => x.reason === 'shared_rebalance'));
 });
 
-test('blocking: day range, slot reserved for a company, recurring weekly block', async () => {
+test('blocking: day range, fixed company session, week calendar, recurring weekly block', async () => {
   const admin = client();
   await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
   const dB = util.addDays(date, 14); const dC = util.addDays(dB, 1);
@@ -452,7 +454,7 @@ test('blocking: day range, slot reserved for a company, recurring weekly block',
   r = await outsider('POST', '/api/bookings', { start_at: t(dB, 9), type: 'private' });
   assert.equal(r.status, 409);
 
-  // 2. slot reserved for a company: only its employees can book it
+  // 2. fixed company session: blocked for everyone, employees included
   const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
   const emp = await newCustomer('Kim', 'kim@team.example');
   r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Team BV', billing_email: 'billing@team.example', package_id: pk[0].id, admin_email: 'kim@team.example' });
@@ -463,14 +465,27 @@ test('blocking: day range, slot reserved for a company, recurring weekly block',
   assert.equal(r.status, 201);
   const holdId = r.body.id;
   assert.equal((await slotOf(outsider, dB, 14)).status, 'booked');
-  const es = await slotOf(emp, dB, 14);
-  assert.equal(es.status, 'available'); assert.equal(es.company_slot, true);
+  assert.equal((await slotOf(emp, dB, 14)).status, 'booked');
   r = await outsider('POST', '/api/bookings', { start_at: t(dB, 14), type: 'private' });
   assert.equal(r.status, 409);
-  r = await emp('POST', '/api/bookings', { start_at: t(dB, 14), type: 'private', use_corporate: true });
+  await topup(emp, 4000);
+  r = await emp('POST', '/api/bookings', { start_at: t(dB, 14), type: 'private' });
+  assert.equal(r.status, 409);
+  assert.equal(get('SELECT status FROM reservations WHERE id=?', holdId).status, 'confirmed');
+  // week calendar + multi-select block / unblock
+  const wk = (await admin('GET', `/api/admin/week?date=${dB}`)).body;
+  assert.equal(wk.days.length, 7);
+  const cell = wk.days.flatMap((d) => d.slots).find((x) => x.start_at === t(dB, 14));
+  assert.equal(cell.reservation.company, 'Team BV');
+  r = await admin('POST', '/api/admin/block-many', { start_ats: [t(dB, 15), t(dB, 16)], corporate_account_id: accId });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  assert.equal(get('SELECT status FROM reservations WHERE id=?', holdId).status, 'cancelled');
-  assert.equal((await slotOf(outsider, dB, 14)).status, 'booked');
+  const many = get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at IN (?,?)", t(dB, 15), t(dB, 16));
+  assert.ok(many);
+  assert.equal((await slotOf(emp, dB, 16)).status, 'booked');
+  const ids = [t(dB, 15), t(dB, 16)].map((x) => get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at=?", x).id);
+  r = await admin('POST', '/api/admin/unblock-many', { ids });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await slotOf(outsider, dB, 16)).status, 'available');
 
   // 3. recurring: every <weekday of dC> 18:00–19:00 for everyone
   const wd = util.weekdayOf(dC);

@@ -65,7 +65,6 @@ function getAvailability(dateStr, userId) {
   const res = all(`SELECT r.*, (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ${ACTIVE}) n
     FROM reservations r WHERE r.status IN ${ACTIVE} AND r.start_at < ? AND r.end_at > ?`, dayEnd, dayStart);
   const mine = userId ? new Set(all(`SELECT reservation_id FROM reservation_participants WHERE user_id=? AND status IN ${ACTIVE}`, userId).map((r) => r.reservation_id)) : new Set();
-  const myCompany = companyOf(userId);
 
   return {
     date: dateStr, closed: false, price_cents: price, vat_rate_bp: vatBp, duration_minutes: b.duration_minutes,
@@ -79,7 +78,6 @@ function getAvailability(dateStr, userId) {
       }
       if (s.start_at > horizonEnd) return { ...base, status: 'unavailable' };
       if (!r) return { ...base, status: 'available' };
-      if (r.type === 'blocked' && r.corporate_account_id && r.corporate_account_id === myCompany) return { ...base, status: 'available', company_slot: true };
       if (mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type, participants: r.n, capacity: r.capacity };
       if (r.type !== 'shared') return { ...base, status: 'booked', type: r.type };
       if (r.status !== 'confirmed') return { ...base, status: 'booked', type: 'shared' }; // host still paying
@@ -166,14 +164,10 @@ function quote(user, { start_at, type, reservation_id, code, use_corporate }) {
     result.share_examples = Array.from({ length: cap }, (_, i) => ({ participants: i + 1, per_person_cents: Math.floor(result.slot_price_cents / (i + 1)) }));
   }
   if (use_corporate) {
-    if (type !== 'private') fail(400, 'Company hours can be used for private sessions. For open sessions use your company discount code.');
-    const m = corporate.membershipFor(user.id);
-    if (!m || m.status !== 'active') fail(403, 'You have no active company package', 'no_corporate');
-    const minutes = getSetting('booking').duration_minutes;
-    const bal = corporate.balance(m.id, localDate(start_at || Date.now()));
-    result.corporate = { account_id: m.id, company: m.name, package: m.package_name, minutes_required: minutes, minutes_available: bal.minutes_available, week_start: bal.week_start, sufficient: bal.minutes_available >= minutes };
-    result.total_cents = 0;
-  } else {
+    // Company hours are fixed sessions agreed with Privora and blocked in the planner; employees don't book them.
+    fail(400, 'Company hours are fixed sessions planned with Privora and cannot be booked in the app.', 'corporate_fixed');
+  }
+  {
     if (code) {
       const c = discounts.validateCode(code, { userId: user.id, type });
       result.discount_cents = discounts.computeDiscount(c, gross);
@@ -206,13 +200,9 @@ async function createBooking(user, input, opts = {}) {
   if (!opts.admin) assertUserCanBook(user);
   const pending = tx(() => {
     const slot = assertBookableSlot(startAt);
-    const myCompany = companyOf(user.id);
     const clash = overlapping(slot.start_at, slot.end_at);
-    const companyHolds = clash.filter((x) => x.type === 'blocked' && x.corporate_account_id && x.corporate_account_id === myCompany);
-    if (clash.length > companyHolds.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
+    if (clash.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
     assertNoPersonalClash(user.id, slot.start_at, slot.end_at);
-    // the company's reserved slot is taken by its employee: release the hold
-    for (const h of companyHolds) run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=?, notes=? WHERE id=?", Date.now(), Date.now(), `${h.notes || 'Reserved for company'} → booked by employee`, h.id);
     const q = quote(user, { start_at: startAt, type, code: opts.complimentary ? null : input.code, use_corporate: input.use_corporate });
     if (q.corporate && !q.corporate.sufficient) fail(409, `Not enough company hours left this week (${(q.corporate.minutes_available / 60).toFixed(1)} h available).`, 'corporate_balance');
     const b = getSetting('booking');
@@ -643,7 +633,7 @@ function insertHold(actor, slot, { notes, companyId, recurringId }) {
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('BLK'), 'blocked', 'confirmed', slot.start_at, slot.end_at, 0, 0, 0, actor?.id || null, 'admin',
   notes || (companyId ? 'Reserved for company' : 'Blocked'), companyId || null, recurringId || null, Date.now(), Date.now());
 }
-/** Block one slot, for everyone or held for one company (only its employees can then book it). */
+/** Block one slot, for everyone or as a fixed session of one company. */
 function blockSlot(actor, startAt, notes, companyId = null) {
   return tx(() => {
     const cid = assertCompany(companyId);
@@ -652,6 +642,30 @@ function blockSlot(actor, startAt, notes, companyId = null) {
     const id = insertHold(actor, slot, { notes, companyId: cid });
     audit(actor.id, cid ? 'admin.reserve_slot_company' : 'admin.block_slot', 'reservation', id, { company: cid });
     return id;
+  });
+}
+/** Block a set of slots (calendar multi-select). Already booked ones are skipped. */
+function blockMany(actor, { start_ats, notes, corporate_account_id }) {
+  if (!Array.isArray(start_ats) || !start_ats.length || start_ats.length > 500) fail(400, 'Choose at least one time slot');
+  return tx(() => {
+    const cid = assertCompany(corporate_account_id);
+    const out = { blocked: 0, skipped: [] };
+    for (const t of [...new Set(start_ats.map(Number))]) {
+      const slot = assertAdminSlot(t);
+      if (overlapping(slot.start_at, slot.end_at).length) { out.skipped.push(t); continue; }
+      insertHold(actor, slot, { notes, companyId: cid }); out.blocked++;
+    }
+    audit(actor.id, 'admin.block_many', 'reservation', null, { company: cid, ...out });
+    return out;
+  });
+}
+function unblockMany(actor, ids) {
+  if (!Array.isArray(ids) || !ids.length) fail(400, 'Choose at least one time slot');
+  return tx(() => {
+    let n = 0;
+    for (const id of ids.map(Number)) n += run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE id=? AND type='blocked' AND status='confirmed' AND start_at > ?", Date.now(), Date.now(), id, Date.now()).changes;
+    audit(actor.id, 'admin.unblock_many', 'reservation', null, { n });
+    return { freed: n };
   });
 }
 /** Block every free slot of one day between two times. Returns what was blocked and what was skipped (already booked). */
@@ -840,5 +854,5 @@ function myBookings(userId) {
 module.exports = {
   daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
   expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
-  updateReservationMeta, blockSlot, blockRange, materializeRecurring, createRecurring, deleteRecurring, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+  updateReservationMeta, blockSlot, blockRange, blockMany, unblockMany, materializeRecurring, createRecurring, deleteRecurring, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
 };
