@@ -8,7 +8,7 @@ const { generateCode } = require('./discounts');
 /** The active corporate membership of a user, with package (or null). */
 function membershipFor(userId) {
   return get(`SELECT e.id employee_id, e.role employee_role, a.*, p.name package_name, p.code package_code,
-      p.hours_per_week, p.reference_hourly_cents, p.employee_discount_bp, p.monthly_price_cents
+      p.hours_per_week, p.days_per_week, p.session_hours, p.reference_hourly_cents, p.employee_discount_bp, p.monthly_price_cents
     FROM corporate_employees e
     JOIN corporate_accounts a ON a.id = e.corporate_account_id
     JOIN corporate_packages p ON p.id = a.package_id
@@ -141,7 +141,7 @@ function accountPayment(accountId, now = Date.now()) {
 }
 
 function accountSummary(accountId) {
-  const a = get(`SELECT a.*, p.name package_name, p.code package_code, p.hours_per_week, p.monthly_price_cents, p.reference_hourly_cents, p.employee_discount_bp,
+  const a = get(`SELECT a.*, p.name package_name, p.code package_code, p.hours_per_week, p.days_per_week, p.session_hours, p.monthly_price_cents, p.reference_hourly_cents, p.employee_discount_bp,
       d.code employee_code FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id
       LEFT JOIN discount_codes d ON d.id = a.employee_code_id WHERE a.id=?`, accountId);
   if (!a) return null;

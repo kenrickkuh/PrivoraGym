@@ -635,23 +635,39 @@ function packageInput(b) {
   if (b.monthly_price != null) { o.monthly_price_cents = Math.round(Number(b.monthly_price) * 100); if (!(o.monthly_price_cents >= 0)) fail(400, 'Invalid price'); }
   if (b.hours_per_week != null) { o.hours_per_week = Number(b.hours_per_week); if (!(o.hours_per_week > 0 && o.hours_per_week <= 168)) fail(400, 'Invalid hours'); }
   if (b.reference_hourly != null) o.reference_hourly_cents = Math.round(Number(b.reference_hourly) * 100);
+  if (b.days_per_week != null) { o.days_per_week = Math.round(Number(b.days_per_week)); if (!(o.days_per_week >= 1 && o.days_per_week <= 7)) fail(400, 'Kies 1 tot 7 dagen per week'); }
+  if (b.session_hours != null) { o.session_hours = Number(b.session_hours); if (!(o.session_hours > 0 && o.session_hours <= 24)) fail(400, 'Ongeldige sessieduur'); }
   if (b.employee_discount_percent != null) { o.employee_discount_bp = Math.round(Number(b.employee_discount_percent) * 100); if (!(o.employee_discount_bp >= 0 && o.employee_discount_bp <= 10000)) fail(400, 'Invalid discount'); }
   if (b.description != null) o.description = clean(b.description, 500);
   if (b.active != null) o.active = b.active ? 1 : 0;
   if (b.sort != null) o.sort = Number(b.sort) || 0;
   return o;
 }
+/**
+ * A package with days per week and a session length is priced from them: hours per week = days × hours,
+ * monthly price = hours per week × 4 weeks × hourly price excl. VAT, stored incl. VAT like every price.
+ */
+function pricePackage(id) {
+  const p = get('SELECT * FROM corporate_packages WHERE id=?', id);
+  if (!p || !p.days_per_week || !p.session_hours) return;
+  const bp = S.getSetting('pricing').vat_rate_bp;
+  const h = p.days_per_week * p.session_hours;
+  run('UPDATE corporate_packages SET hours_per_week=?, monthly_price_cents=? WHERE id=?', h, Math.round((h * 4 * p.reference_hourly_cents * (10000 + bp)) / 10000), id);
+}
 r.post('/corporate/packages', wrap(async (req, res) => {
   const o = packageInput(req.body || {});
+  if (o.days_per_week && o.session_hours) { o.hours_per_week = o.days_per_week * o.session_hours; o.monthly_price_cents ??= 0; }
   for (const k of ['name', 'code', 'monthly_price_cents', 'hours_per_week']) if (o[k] == null) fail(400, `${k} is required`);
   const id = insert(`INSERT INTO corporate_packages (code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description, active, sort)
     VALUES (?,?,?,?,?,?,?,?,?)`, o.code, o.name, o.monthly_price_cents, o.hours_per_week, o.reference_hourly_cents || 0, o.employee_discount_bp || 0, o.description || null, o.active ?? 1, o.sort || 0);
+  if (o.days_per_week && o.session_hours) { run('UPDATE corporate_packages SET days_per_week=?, session_hours=? WHERE id=?', o.days_per_week, o.session_hours, id); pricePackage(id); }
   res.status(201).json({ id });
 }));
 r.patch('/corporate/packages/:id', wrap(async (req, res) => {
   const o = packageInput(req.body || {});
   const keys = Object.keys(o);
   if (keys.length) run(`UPDATE corporate_packages SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => o[k]), Number(req.params.id));
+  pricePackage(Number(req.params.id));
   for (const a of all('SELECT id FROM corporate_accounts WHERE package_id=?', Number(req.params.id))) C.syncEmployeeCode(a.id);
   audit(req.user.id, 'admin.update_package', 'corporate_package', Number(req.params.id), o);
   res.json({ ok: true });
@@ -659,7 +675,7 @@ r.patch('/corporate/packages/:id', wrap(async (req, res) => {
 r.get('/corporate/accounts', (req, res) => {
   const today = localDate(Date.now());
   res.json({
-    accounts: all(`SELECT a.*, p.name package_name, p.monthly_price_cents, p.hours_per_week,
+    accounts: all(`SELECT a.*, p.name package_name, p.monthly_price_cents, p.hours_per_week, p.days_per_week, p.session_hours,
       (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='active') employees,
       (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='invited') invited,
       (SELECT COALESCE(SUM((CAST(substr(end_time,1,2) AS INTEGER)*60 + CAST(substr(end_time,4,2) AS INTEGER)) - (CAST(substr(start_time,1,2) AS INTEGER)*60 + CAST(substr(start_time,4,2) AS INTEGER))),0)

@@ -220,3 +220,6 @@ i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { backgro
 .occ-step.hit { border-color: rgba(197,164,90,.45); background: rgba(197,164,90,.06); color: #EBD39A; }
 .occ-step.hit b { color: #EBD39A; }
 @media (max-width: 860px) { .occ { grid-template-columns: 1fr; gap: 14px; padding: 16px; } .occ-gauge { max-width: 260px; margin: 0 auto; } .occ-steps { grid-template-columns: 1fr 1fr; } }
+.pkg-sum { border: 1px solid rgba(197,164,90,.22); background: rgba(197,164,90,.05); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
+.pkg-sum > div:first-child { display: grid; gap: 2px; }
+.pkg-sum b { font-family: var(--display); font-weight: 400; font-size: 28px; line-height: 1.1; }

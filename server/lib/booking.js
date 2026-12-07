@@ -791,7 +791,7 @@ function patternSlots(wd) {
   return out;
 }
 function companyPattern(companyId) {
-  const a = get(`SELECT a.id, a.name, a.status, p.name package_name, p.hours_per_week FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?`, companyId);
+  const a = get(`SELECT a.id, a.name, a.status, p.name package_name, p.hours_per_week, p.days_per_week, p.session_hours FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?`, companyId);
   if (!a) fail(404, 'Not found');
   const rules = all('SELECT b.*, c.name company FROM recurring_blocks b LEFT JOIN corporate_accounts c ON c.id=b.corporate_account_id WHERE b.active=1');
   const days = WEEKDAYS.map((wd) => ({
@@ -823,6 +823,20 @@ function saveCompanyPattern(actor, companyId, b = {}) {
   }
   const max = Math.round(P.account.hours_per_week * 60);
   if (want.size * P.duration_minutes > max) fail(409, `Het pakket heeft maximaal ${nlH(max)} u per week; je koos ${nlH(want.size * P.duration_minutes)} u.`, 'package_limit');
+  // packages with fixed sessions: at most N days a week, one unbroken session of X hours per day
+  const { days_per_week: maxDays, session_hours: sesH } = P.account;
+  if (maxDays && sesH) {
+    const NL = { mon: 'maandag', tue: 'dinsdag', wed: 'woensdag', thu: 'donderdag', fri: 'vrijdag', sat: 'zaterdag', sun: 'zondag' };
+    const byDay = {};
+    for (const k of want) { const [wd, t] = k.split(' '); (byDay[wd] ||= []).push(hm(t)); }
+    const dayCount = Object.keys(byDay).length;
+    if (dayCount > maxDays) fail(409, `Het ${P.account.package_name}-pakket is ${maxDays} ${maxDays === 1 ? 'dag' : 'dagen'} per week; je koos ${dayCount} dagen.`, 'package_limit');
+    for (const [wd, ms] of Object.entries(byDay)) {
+      ms.sort((x, y) => x - y);
+      if (ms.length * P.duration_minutes > sesH * 60) fail(409, `Per dag is het één sessie van ${nlH(sesH * 60)} u; op ${NL[wd]} koos je ${nlH(ms.length * P.duration_minutes)} u.`, 'package_limit');
+      if (ms.some((m, i) => i && m - ms[i - 1] !== P.duration_minutes)) fail(409, `Per dag is het één aaneengesloten sessie van ${nlH(sesH * 60)} u (bv. 10:00 – 12:00); op ${NL[wd]} liggen de uren uit elkaar.`, 'package_limit');
+    }
+  }
   const slotsIn = (r) => P.days.find((d) => d.weekday === r.weekday).slots.filter((s) => hm(s.time) >= hm(r.start_time) && hm(s.time) < hm(r.end_time));
   const keep = P.rules.filter((r) => { const ss = slotsIn(r); return ss.length && ss.every((s) => want.has(`${r.weekday} ${s.time}`)); });
   const stop = P.rules.filter((r) => !keep.includes(r));

@@ -20,7 +20,7 @@ npm test             # end-to-end API tests (isolated temp database)
 
 On first start the server creates:
 - An administrator account. The defaults are `admin@privora.be` / `PrivoraAdmin!2026`; override them with `ADMIN_EMAIL` and `ADMIN_PASSWORD` and change the password after first login.
-- Default business settings: €40/hour incl. VAT, 21% VAT, 60-minute sessions, opening hours, cancellation policy, loyalty rule, plus the Bronze, Platinum and Elite corporate packages and the public code `WELCOME10`.
+- Default business settings: €40/hour incl. VAT, 21% VAT, 60-minute sessions, opening hours, cancellation policy, loyalty rule, plus the Bronze, Silver and Gold Experience corporate packages and the public code `WELCOME10`.
 - **Sample data** (when `SAMPLE_DATA` is not `false`): six sample customers (`…@sample.privora.be`, password `SamplePass2026`), three weeks of bookings, open sessions you can join, and the sample corporate account "Northbay Advisory (sample)". Everything is flagged as sample in the database and the admin UI. To remove it, use **Admin → Settings → Remove all sample data** or run `npm run clear-sample`.
 
 ## What runs now and what still needs credentials or hardware
@@ -75,6 +75,16 @@ Everything that is booked or planned counts at once, on the day of the session, 
 - **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), in a gold gauge. The marks on the gauge are the occupancy you need for each step: break-even % = break-even amount ÷ hourly price excl. VAT ÷ open hours. The status reads *Uit de kosten* once break-even is reached, otherwise how many hours are still missing.
 
 The week and month ratings of the goals panel use the same figure. The VAT overview below (based on payments) is for the VAT return.
+
+## Company packages
+
+| Package | Fixed sessions | Hours / week | Per month (4 weeks) excl. VAT | incl. 21% VAT |
+|---|---|---|---|---|
+| Bronze | 1 day × 2 h | 2 | €320 | €387.20 |
+| Silver | 3 days × 2 h | 6 | €960 | €1,161.60 |
+| Gold Experience | 5 days × 2 h (+15% employee code) | 10 | €1,600 | €1,936 |
+
+All at €40 per hour excl. VAT. In Bedrijven → Pakketten the owner sets days per week, hours per session and the hourly price excl. VAT; the monthly price is worked out from them. The planner allows at most that many days, with one unbroken session per day (e.g. 10:00 – 12:00); the server checks the same. Existing databases are switched once from the old Bronze / Platinum / Elite packages (accounts keep their package; invoices already made keep their amount).
 
 ## Opening hours
 

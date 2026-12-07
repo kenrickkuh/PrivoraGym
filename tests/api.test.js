@@ -315,8 +315,8 @@ test('corporate: company hours are fixed sessions, ELITE employee code', async (
   let r = await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
   assert.equal(r.status, 200);
   const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
-  const bronze = pk.find((p) => p.code === 'BRONZE'); const elite = pk.find((p) => p.code === 'ELITE');
-  assert.equal(bronze.monthly_price_cents, 32000);
+  const bronze = pk.find((p) => p.code === 'BRONZE'); const elite = pk.find((p) => p.code === 'GOLD');
+  assert.equal(bronze.monthly_price_cents, 38720, 'Bronze: 1 x 2 h x 4 weeks x €40 excl. VAT = €320 + 21% VAT'); assert.equal(bronze.days_per_week, 1); assert.equal(elite.hours_per_week, 10);
   const emp = await newCustomer('Pat', 'pat@corp.example');
   r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Acme NV', billing_email: 'billing@corp.example', package_id: bronze.id, admin_email: 'pat@corp.example' });
   assert.equal(r.status, 201);
@@ -526,6 +526,12 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   assert.equal(over.status, 409); assert.equal(over.body.code, 'package_limit');
   const over2 = await admin('POST', '/api/admin/recurring-blocks', { weekdays: [wdB], start_time: '19:00', end_time: '20:00', corporate_account_id: accId });
   assert.equal(over2.status, 409); assert.equal(over2.body.code, 'package_limit');
+  // Bronze = 1 day with one unbroken session of 2 hours
+  const wdO = util.weekdayOf(util.addDays(dB, 1));
+  const twoDays = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '16:00' }, { weekday: wdO, time: '16:00' }] });
+  assert.equal(twoDays.status, 409); assert.match(twoDays.body.error, /1 dag per week/);
+  const gap = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '16:00' }, { weekday: wdB, time: '18:00' }] });
+  assert.equal(gap.status, 409); assert.match(gap.body.error, /aaneengesloten/);
   assert.equal(r.body.pattern.rules[0].start_time, '16:00'); assert.equal(r.body.pattern.rules[0].end_time, '18:00');
   assert.equal((await slotOf(emp, dB, 17)).status, 'booked');
   // shrink to 16:00 only: the old rule stops, a new one is made
@@ -658,7 +664,7 @@ test('company payments: due the last day of the previous month, advance invoice,
 test('earnings: fixed company hours count as revenue excl. VAT, spread over the month; private separate', async () => {
   const admin = client();
   await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
-  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages.find((x) => x.code === 'PLATINUM');
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages.find((x) => x.code === 'SILVER');
   const r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Earn BV', billing_email: 'b@earn.example', package_id: pk.id });
   const id = r.body.id;
   // 4 h per week: Tuesday and Thursday 07:00-09:00

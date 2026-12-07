@@ -400,6 +400,9 @@ const invCols = db.prepare('PRAGMA table_info(corporate_invoices)').all().map((c
 // Company invoices are due on the last day of the month before their period; reminders are sent once when late.
 if (!invCols.includes('due_at')) db.exec('ALTER TABLE corporate_invoices ADD COLUMN due_at INTEGER');
 if (!invCols.includes('reminder_sent_at')) db.exec('ALTER TABLE corporate_invoices ADD COLUMN reminder_sent_at INTEGER');
+const pkgCols = db.prepare('PRAGMA table_info(corporate_packages)').all().map((c) => c.name);
+if (!pkgCols.includes('days_per_week')) db.exec('ALTER TABLE corporate_packages ADD COLUMN days_per_week INTEGER');
+if (!pkgCols.includes('session_hours')) db.exec('ALTER TABLE corporate_packages ADD COLUMN session_hours REAL');
 if (!db.prepare('PRAGMA table_info(access_events)').all().some((c) => c.name === 'corporate_account_id')) db.exec('ALTER TABLE access_events ADD COLUMN corporate_account_id INTEGER');
 db.exec(`CREATE TABLE IF NOT EXISTS recurring_blocks (
   id INTEGER PRIMARY KEY,
