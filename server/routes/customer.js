@@ -243,6 +243,8 @@ r.get('/corporate/me', (req, res) => {
     membership: { company: m.name, package: m.package_name, role: m.employee_role, status: m.status },
     sessions: s.sessions,
     hours_per_week: s.account.hours_per_week,
+    // the company's shared door code: valid only during the fixed company hours, while the account is active
+    access: { pin: AC.companyPin(m.id), active: s.account.status === 'active', ...AC.companyWindow(m.id) },
     account: isAdmin ? s.account : { name: s.account.name, package_name: s.account.package_name, hours_per_week: s.account.hours_per_week, employee_code: s.account.employee_code, employee_discount_bp: s.account.employee_discount_bp, current_period_end: s.account.current_period_end },
     employees: isAdmin ? s.employees : undefined,
     reservations: isAdmin ? s.reservations : undefined,

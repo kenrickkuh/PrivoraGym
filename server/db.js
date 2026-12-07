@@ -394,6 +394,9 @@ const resCols = db.prepare('PRAGMA table_info(reservations)').all().map((c) => c
 // A blocked slot can be held for one company (only its employees can book it) and can come from a recurring rule.
 if (!resCols.includes('corporate_account_id')) db.exec('ALTER TABLE reservations ADD COLUMN corporate_account_id INTEGER REFERENCES corporate_accounts(id)');
 if (!resCols.includes('recurring_id')) db.exec('ALTER TABLE reservations ADD COLUMN recurring_id INTEGER');
+// One shared door code per company, valid only during that company's fixed hours.
+if (!db.prepare('PRAGMA table_info(corporate_accounts)').all().some((c) => c.name === 'access_pin')) db.exec('ALTER TABLE corporate_accounts ADD COLUMN access_pin TEXT');
+if (!db.prepare('PRAGMA table_info(access_events)').all().some((c) => c.name === 'corporate_account_id')) db.exec('ALTER TABLE access_events ADD COLUMN corporate_account_id INTEGER');
 db.exec(`CREATE TABLE IF NOT EXISTS recurring_blocks (
   id INTEGER PRIMARY KEY,
   corporate_account_id INTEGER REFERENCES corporate_accounts(id), -- NULL = blocked for everyone

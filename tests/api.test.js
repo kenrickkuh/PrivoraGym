@@ -567,3 +567,41 @@ test('income overview: individual + companies = total, VAT split per period', as
   assert.equal(cur.total.vat_cents, o.month_revenue.vat_cents);
   assert.ok(o.income.years[1].total.gross_cents >= cur.total.gross_cents);
 });
+
+test('company door code: set by the owner, opens only during the company fixed hours', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
+  let r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Door BV', billing_email: 'b@door.example', package_id: pk[0].id, access_pin: '482915', admin_email: 'eve@door.example' });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const id = r.body.id;
+  let acc = (await admin('GET', `/api/admin/corporate/accounts/${id}`)).body;
+  assert.equal(acc.access.pin, '482915');
+  // validation: format, repeated digits, unique per company
+  assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/access-pin`, { pin: '12a4' })).status, 400);
+  assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/access-pin`, { pin: '1111' })).status, 400);
+  const other = await admin('POST', '/api/admin/corporate/accounts', { name: 'Other BV', billing_email: 'b@other.example', package_id: pk[0].id });
+  assert.equal((await admin('POST', `/api/admin/corporate/accounts/${other.body.id}/access-pin`, { pin: '482915' })).status, 409);
+  r = await admin('POST', `/api/admin/corporate/accounts/${id}/access-pin`, { pin: '7351' });
+  assert.equal(r.body.pin, '7351');
+  // no fixed hours now -> denied
+  let v = (await admin('POST', '/api/admin/access/validate', { pin: '7351' })).body;
+  assert.equal(v.result, 'denied'); assert.equal(v.reason, 'outside_company_hours');
+  // a company block running right now -> granted (insert directly: the booking grid does not allow a slot in the past)
+  const now = Date.now();
+  run(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, source, corporate_account_id, created_at, updated_at)
+    VALUES ('PRV-DOORTEST','blocked','confirmed',?,?,1,0,2100,'admin',?,?,?)`, now - 10 * 60000, now + 50 * 60000, id, now, now);
+  v = (await admin('POST', '/api/admin/access/validate', { pin: '7351' })).body;
+  assert.equal(v.result, 'granted', JSON.stringify(v));
+  // employees see the code in the app
+  const mail = get("SELECT body_text FROM notifications WHERE template='corporate_invite' AND to_address='eve@door.example' ORDER BY id DESC");
+  const eve = await newCustomer('Eve', 'eve@door.example');
+  await eve('POST', '/api/auth/accept-invite', { token: mail.body_text.match(/#\/invite\/([\w-]+)/)[1] });
+  const me = (await eve('GET', '/api/corporate/me')).body;
+  assert.equal(me.access.pin, '7351'); assert.ok(me.access.current);
+  // the old code no longer works; a cancelled company is refused
+  assert.equal((await admin('POST', '/api/admin/access/validate', { pin: '482915' })).body.result, 'denied');
+  await admin('PATCH', `/api/admin/corporate/accounts/${id}`, { status: 'paused' });
+  v = (await admin('POST', '/api/admin/access/validate', { pin: '7351' })).body;
+  assert.equal(v.result, 'denied'); assert.equal(v.reason, 'company_paused');
+});

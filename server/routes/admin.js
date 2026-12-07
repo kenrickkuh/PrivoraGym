@@ -603,6 +603,7 @@ r.post('/corporate/accounts', wrap(async (req, res) => {
       VALUES (?,?,?,?,?,?,?,?,?,?)`, name, clean(b.vat_number, 40) || null, email, clean(b.contact_name, 120) || null, pkg.id, 'active', start, end, b.auto_renew === false ? 0 : 1, Date.now());
     C.syncEmployeeCode(aid);
     C.createInvoice(aid, start, end);
+    if (b.access_pin != null && String(b.access_pin).trim() !== '') AC.setCompanyPin(aid, b.access_pin); else AC.companyPin(aid);
     return aid;
   });
   if (b.admin_email) inviteEmployee(id, b.admin_email, 'admin');
@@ -612,7 +613,16 @@ r.post('/corporate/accounts', wrap(async (req, res) => {
 r.get('/corporate/accounts/:id', (req, res) => {
   const s = C.accountSummary(Number(req.params.id));
   if (!s) fail(404, 'Account not found');
-  res.json(s);
+  res.json({ ...s, access: { pin: AC.companyPin(s.account.id), ...AC.companyWindow(s.account.id) } });
+});
+/** New company door code (e.g. when the old one was shared outside the company). The old code stops working at once. */
+r.post('/corporate/accounts/:id/access-pin', (req, res) => {
+  const id = Number(req.params.id);
+  if (!get('SELECT 1 FROM corporate_accounts WHERE id=?', id)) fail(404, 'Not found');
+  const own = req.body?.pin != null && String(req.body.pin).trim() !== '';
+  const pin = own ? AC.setCompanyPin(id, req.body.pin) : AC.companyPin(id, { renew: true });
+  audit(req.user.id, own ? 'admin.company_pin_set' : 'admin.company_pin_renew', 'corporate_account', id);
+  res.json({ pin });
 });
 r.patch('/corporate/accounts/:id', wrap(async (req, res) => {
   const id = Number(req.params.id); const b = req.body || {};
@@ -686,8 +696,8 @@ r.get('/access', (req, res) => {
     credentials: all(`SELECT c.id, c.reservation_id, c.user_id, c.pin, c.valid_from, c.valid_until, c.status, c.revoked_reason, c.provider, r.reference, pr.first_name, pr.last_name
       FROM access_credentials c JOIN reservations r ON r.id=c.reservation_id LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id
       WHERE c.valid_until > ? ORDER BY c.valid_from LIMIT 200`, now - 864e5).map((c) => ({ ...c, state: AC.credentialState(c, now) })),
-    events: all(`SELECT e.*, c.pin, pr.first_name, pr.last_name FROM access_events e LEFT JOIN access_credentials c ON c.id=e.credential_id
-      LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id ORDER BY e.at DESC LIMIT 100`),
+    events: all(`SELECT e.*, c.pin, pr.first_name, pr.last_name, ca.name company FROM access_events e LEFT JOIN access_credentials c ON c.id=e.credential_id
+      LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id LEFT JOIN corporate_accounts ca ON ca.id=e.corporate_account_id ORDER BY e.at DESC LIMIT 100`),
   });
 });
 r.post('/access/validate', (req, res) => res.json(AC.verify({ pin: req.body?.pin, token: req.body?.token }, 'admin_test')));
