@@ -62,6 +62,15 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Company door code:** every company has one unique door code (4–10 digits) that its employees share. The owner enters it when creating the company (empty = random) and can change it on the company page (*Code wijzigen*); the old code stops working at once. The code opens the door only during the company's fixed hours (from the early-entry minutes before the start until the grace minutes after the end) and only while the account is active. Employees see it in the app under Profile → Company. Door checks with a company code are logged in Toegangsbeheer as *bedrijfscode*. A company code can never be the same as a company's or an active personal code.
 - **Vaste blokkeringen:** weekly rules (e.g. every Tuesday and Thursday 12:00–14:00 for company X, optional start and end date). Occurrences are stored as blocked slots up to the booking horizon and rolled forward hourly. Slots that were already booked are skipped and listed. Releasing one occurrence keeps it free; stopping a rule frees all its future occurrences (bookings already made stay). The card *Vaste uren per bedrijf* compares the planned weekly hours with each company's package.
 
+## Company payments (admin overview)
+
+Companies pay in advance: the invoice for a period must be on the owner's account on the **last day of the month before** the month in which the period starts (period from 7 January → due 31 December). The very first invoice is due on the day it is made.
+
+- The invoice for the next period is made and emailed automatically 14 days before it is due (with the due date in the email).
+- The overview shows **Betalingen bedrijven**: overdue invoices (red, days late, also as a warning at the top), invoices due soon, and recently received payments. The company list has a *Betaling* column and every company page shows each invoice with its due date and status.
+- After checking the bank account, click **Betaald** and enter the day the money arrived: the invoice becomes *Betaald op tijd* or *Betaald · n d te laat*. *Toch niet betaald* undoes it.
+- An invoice still open the day after its due date gets one automatic reminder email; *Herinnering mailen* sends one by hand.
+
 ## Income & VAT (admin overview)
 
 The overview opens with **Inkomsten & btw**: everything that came in, per week, month, quarter (VAT return) or year, with previous periods to browse. Three figures: received (incl. VAT), VAT to set aside and pay to the tax office, and the owner's income excl. VAT. A table splits them into **Individueel** (sessions and open sessions, after refunds, dated on the booking day) and **Bedrijven** (paid package invoices, dated on the payment day). Wallet top-ups only count once they are spent on a booking.

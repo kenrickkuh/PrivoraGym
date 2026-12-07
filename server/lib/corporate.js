@@ -1,7 +1,8 @@
 'use strict';
 const { get, all, run, insert } = require('../db');
 const { getSetting } = require('./settings');
-const { fail, weekStart, localDate, vatSplit, reference } = require('./util');
+const { fail, weekStart, localDate, vatSplit, reference, parts, localToUtc, addDays } = require('./util');
+const { notifyLater } = require('./notify');
 const { generateCode } = require('./discounts');
 
 /** The active corporate membership of a user, with package (or null). */
@@ -63,26 +64,80 @@ function syncEmployeeCode(accountId) {
 
 function addMonths(ts, n) { const d = new Date(ts); d.setUTCMonth(d.getUTCMonth() + n); return d.getTime(); }
 
+/**
+ * Payment terms: a company pays in advance. The invoice for a period must be on the owner's account on the last day of
+ * the month before the month in which the period starts (period from 7 January -> due 31 December). When that day has
+ * already passed when the invoice is made (the very first invoice), it is due at the end of that day.
+ */
+const ADVANCE_DAYS = 14; // the next invoice is made and emailed this many days before it is due
+function dueFor(periodStart, createdAt = Date.now()) {
+  const p = parts(periodStart);
+  const due = localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0) - 1;
+  const endOfCreation = localToUtc(addDays(localDate(createdAt), 1), 0) - 1;
+  return Math.max(due, endOfCreation);
+}
+/** paid_on_time · paid_late · open (not due yet) · overdue · void, with days late. */
+function payState(inv, now = Date.now()) {
+  if (inv.status === 'void') return { state: 'void' };
+  // whole calendar days between the due day and another moment
+  const dd = (a, b) => Math.round((Date.parse(localDate(a)) - Date.parse(localDate(b))) / 864e5);
+  if (inv.status === 'paid') return inv.paid_at <= inv.due_at ? { state: 'paid_on_time' } : { state: 'paid_late', days_late: Math.max(1, dd(inv.paid_at, inv.due_at)) };
+  return now > inv.due_at ? { state: 'overdue', days_late: Math.max(1, dd(now, inv.due_at)) } : { state: 'open', days_left: Math.max(0, dd(inv.due_at, now)) };
+}
+const withState = (inv, now) => (inv ? { ...inv, ...payState(inv, now) } : inv);
+const invoiceMail = (inv, pname) => ({ number: inv.number, package: pname, amount: inv.amount_cents, vat: inv.vat_cents, net: inv.net_cents,
+  period: `${localDate(inv.period_start)} → ${localDate(inv.period_end)}`, due: localDate(inv.due_at) });
+
 function createInvoice(accountId, periodStart, periodEnd, isSample = 0) {
   const a = get('SELECT a.*, p.monthly_price_cents, p.id pid FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', accountId);
   const vatBp = getSetting('pricing').vat_rate_bp;
   // Package prices are treated as VAT-inclusive, consistent with booking prices.
   const { net, vat } = vatSplit(a.monthly_price_cents, vatBp);
-  const id = insert(`INSERT INTO corporate_invoices (number, corporate_account_id, package_id, period_start, period_end, amount_cents, vat_cents, net_cents, vat_rate_bp, status, is_sample, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, reference('INV'), accountId, a.pid, periodStart, periodEnd, a.monthly_price_cents, vat, net, vatBp, 'open', isSample, Date.now());
+  const id = insert(`INSERT INTO corporate_invoices (number, corporate_account_id, package_id, period_start, period_end, amount_cents, vat_cents, net_cents, vat_rate_bp, status, is_sample, created_at, due_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('INV'), accountId, a.pid, periodStart, periodEnd, a.monthly_price_cents, vat, net, vatBp, 'open', isSample, Date.now(), dueFor(periodStart));
   return get('SELECT * FROM corporate_invoices WHERE id=?', id);
 }
 
-/** Renew accounts whose period ended (auto_renew) and issue the next invoice. */
+/**
+ * Billing job (every minute):
+ * 1. the invoice for the next period is made and emailed ADVANCE_DAYS before it is due (so it can be paid in time);
+ * 2. accounts whose period ended move to the next period (its invoice already exists, or is made now);
+ * 3. an open invoice past its due date gets one reminder email.
+ */
 function renewDue(now = Date.now()) {
-  const due = all("SELECT * FROM corporate_accounts WHERE status='active' AND auto_renew=1 AND current_period_end <= ?", now);
+  for (const inv of all('SELECT id, period_start, created_at FROM corporate_invoices WHERE due_at IS NULL')) run('UPDATE corporate_invoices SET due_at=? WHERE id=?', dueFor(inv.period_start, inv.created_at), inv.id);
   const out = [];
-  for (const a of due) {
-    const start = a.current_period_end; const end = addMonths(start, 1);
-    run('UPDATE corporate_accounts SET current_period_start=?, current_period_end=? WHERE id=?', start, end, a.id);
-    out.push(createInvoice(a.id, start, end));
+  const pname = (id) => get('SELECT p.name FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', id).name;
+  for (const a of all("SELECT * FROM corporate_accounts WHERE status='active' AND auto_renew=1")) {
+    const start = a.current_period_end;
+    if (!get("SELECT 1 FROM corporate_invoices WHERE corporate_account_id=? AND period_start=? AND status != 'void'", a.id, start) && (now >= dueFor(start, now) - ADVANCE_DAYS * 864e5 || start <= now)) {
+      const inv = createInvoice(a.id, start, addMonths(start, 1));
+      if (!a.is_sample) notifyLater(null, 'corporate_invoice', invoiceMail(inv, pname(a.id)), { to: a.billing_email });
+      out.push(inv);
+    }
+    if (start <= now) run('UPDATE corporate_accounts SET current_period_start=?, current_period_end=? WHERE id=?', start, addMonths(start, 1), a.id);
+  }
+  for (const inv of all(`SELECT i.*, a.billing_email, a.is_sample sample FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id
+      WHERE i.status='open' AND i.reminder_sent_at IS NULL AND i.due_at < ? AND a.status != 'cancelled'`, now)) {
+    run('UPDATE corporate_invoices SET reminder_sent_at=? WHERE id=?', now, inv.id);
+    if (!inv.sample) notifyLater(null, 'corporate_invoice_overdue', invoiceMail(inv, pname(inv.corporate_account_id)), { to: inv.billing_email });
   }
   return out;
+}
+/** For the dashboard: overdue invoices, invoices due soon (next 31 days) and recently paid ones. */
+function paymentControl(now = Date.now()) {
+  const rows = all(`SELECT i.*, a.name company FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id
+    WHERE i.status != 'void' AND (i.status='open' OR i.paid_at > ?) ORDER BY i.due_at`, now - 45 * 864e5).map((i) => withState(i, now));
+  return {
+    overdue: rows.filter((i) => i.state === 'overdue'),
+    upcoming: rows.filter((i) => i.state === 'open' && i.due_at < now + 31 * 864e5),
+    paid: rows.filter((i) => i.state.startsWith('paid')).sort((x, y) => y.paid_at - x.paid_at).slice(0, 8),
+  };
+}
+/** The payment status of one company: worst open invoice first. */
+function accountPayment(accountId, now = Date.now()) {
+  const inv = all("SELECT * FROM corporate_invoices WHERE corporate_account_id=? AND status != 'void' ORDER BY due_at", accountId).map((i) => withState(i, now));
+  return inv.find((i) => i.state === 'overdue') || inv.find((i) => i.state === 'open') || inv.filter((i) => i.state.startsWith('paid')).pop() || null;
 }
 
 function accountSummary(accountId) {
@@ -98,7 +153,7 @@ function accountSummary(accountId) {
   const usage = all(`SELECT u.*, p.first_name, p.last_name, r.reference, r.start_at FROM corporate_usage u
     LEFT JOIN customer_profiles p ON p.user_id=u.user_id LEFT JOIN reservations r ON r.id=u.reservation_id
     WHERE u.corporate_account_id=? ORDER BY u.created_at DESC LIMIT 100`, accountId);
-  const invoices = all('SELECT * FROM corporate_invoices WHERE corporate_account_id=? ORDER BY period_start DESC', accountId);
+  const invoices = all('SELECT * FROM corporate_invoices WHERE corporate_account_id=? ORDER BY period_start DESC', accountId).map((i) => withState(i));
   const reservations = all(`SELECT r.id, r.reference, r.type, r.status, r.start_at, r.end_at, rp.corporate_minutes, p.first_name, p.last_name
     FROM reservation_participants rp JOIN reservations r ON r.id=rp.reservation_id LEFT JOIN customer_profiles p ON p.user_id=rp.user_id
     WHERE rp.corporate_account_id=? AND rp.status IN ('confirmed','cancelled') ORDER BY r.start_at DESC LIMIT 100`, accountId);
@@ -108,4 +163,4 @@ function accountSummary(accountId) {
   return { account: a, balance: b, employees, usage, invoices, reservations, sessions };
 }
 
-module.exports = { membershipFor, balance, debit, credit, syncEmployeeCode, createInvoice, renewDue, accountSummary, addMonths };
+module.exports = { dueFor, payState, withState, paymentControl, accountPayment, invoiceMail, membershipFor, balance, debit, credit, syncEmployeeCode, createInvoice, renewDue, accountSummary, addMonths };

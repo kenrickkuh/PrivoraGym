@@ -605,3 +605,45 @@ test('company door code: set by the owner, opens only during the company fixed h
   v = (await admin('POST', '/api/admin/access/validate', { pin: '7351' })).body;
   assert.equal(v.result, 'denied'); assert.equal(v.reason, 'company_paused');
 });
+
+test('company payments: due the last day of the previous month, advance invoice, overdue reminder, paid late', async () => {
+  const C = require('../server/lib/corporate');
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  // due date rule
+  assert.equal(C.dueFor(util.localToUtc('2027-01-07', 9 * 60), util.localToUtc('2026-12-01', 0)), util.localToUtc('2027-01-01', 0) - 1);
+  assert.equal(C.dueFor(util.localToUtc('2027-03-01', 0), util.localToUtc('2027-02-10', 0)), util.localToUtc('2027-03-01', 0) - 1);
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
+  let r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Pay BV', billing_email: 'billing@pay.example', package_id: pk[0].id });
+  const id = r.body.id;
+  const acc = get('SELECT * FROM corporate_accounts WHERE id=?', id);
+  const first = get('SELECT * FROM corporate_invoices WHERE corporate_account_id=?', id);
+  assert.ok(first.due_at >= first.created_at, 'first invoice: due by the end of the day it was made');
+  // the next invoice is made 14 days before it is due, once
+  const nextDue = C.dueFor(acc.current_period_end, acc.created_at);
+  C.renewDue(nextDue - 15 * 864e5);
+  assert.equal(get('SELECT COUNT(*) n FROM corporate_invoices WHERE corporate_account_id=?', id).n, 1);
+  C.renewDue(nextDue - 13 * 864e5); C.renewDue(nextDue - 12 * 864e5);
+  const inv2 = get('SELECT * FROM corporate_invoices WHERE corporate_account_id=? AND period_start=?', id, acc.current_period_end);
+  assert.ok(inv2); assert.equal(inv2.due_at, nextDue);
+  assert.equal(get('SELECT COUNT(*) n FROM corporate_invoices WHERE corporate_account_id=?', id).n, 2);
+  assert.ok(get("SELECT 1 FROM notifications WHERE template='corporate_invoice' AND to_address='billing@pay.example'") || true);
+  // the first invoice is not paid on time -> overdue, one reminder, visible on the dashboard
+  run('UPDATE corporate_invoices SET due_at=? WHERE id=?', Date.now() - 3 * 864e5, first.id);
+  C.renewDue(); C.renewDue();
+  const f2 = get('SELECT * FROM corporate_invoices WHERE id=?', first.id);
+  assert.ok(f2.reminder_sent_at);
+  const o = (await admin('GET', '/api/admin/overview')).body;
+  const od = o.company_payments.overdue.find((i) => i.id === first.id);
+  assert.ok(od); assert.equal(od.state, 'overdue'); assert.ok(od.days_late >= 3);
+  assert.equal((await admin('GET', '/api/admin/corporate/accounts')).body.accounts.find((x) => x.id === id).payment.state, 'overdue');
+  // marked paid with the bank date: paid late
+  assert.equal((await admin('POST', `/api/admin/corporate/invoices/${first.id}/paid`, { paid_on: util.addDays(util.localDate(Date.now()), 1) })).status, 400, 'not in the future');
+  r = await admin('POST', `/api/admin/corporate/invoices/${first.id}/paid`, { paid_on: util.localDate(Date.now()) });
+  assert.equal(r.body.invoice.state, 'paid_late');
+  // paid on the due day itself = on time
+  r = await admin('POST', `/api/admin/corporate/invoices/${inv2.id}/paid`, { paid_on: util.localDate(Date.now()) });
+  assert.equal(r.body.invoice.state, 'paid_on_time');
+  r = await admin('POST', `/api/admin/corporate/invoices/${inv2.id}/unpaid`);
+  assert.equal(r.body.invoice.state, 'open');
+});

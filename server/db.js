@@ -396,6 +396,10 @@ if (!resCols.includes('corporate_account_id')) db.exec('ALTER TABLE reservations
 if (!resCols.includes('recurring_id')) db.exec('ALTER TABLE reservations ADD COLUMN recurring_id INTEGER');
 // One shared door code per company, valid only during that company's fixed hours.
 if (!db.prepare('PRAGMA table_info(corporate_accounts)').all().some((c) => c.name === 'access_pin')) db.exec('ALTER TABLE corporate_accounts ADD COLUMN access_pin TEXT');
+const invCols = db.prepare('PRAGMA table_info(corporate_invoices)').all().map((c) => c.name);
+// Company invoices are due on the last day of the month before their period; reminders are sent once when late.
+if (!invCols.includes('due_at')) db.exec('ALTER TABLE corporate_invoices ADD COLUMN due_at INTEGER');
+if (!invCols.includes('reminder_sent_at')) db.exec('ALTER TABLE corporate_invoices ADD COLUMN reminder_sent_at INTEGER');
 if (!db.prepare('PRAGMA table_info(access_events)').all().some((c) => c.name === 'corporate_account_id')) db.exec('ALTER TABLE access_events ADD COLUMN corporate_account_id INTEGER');
 db.exec(`CREATE TABLE IF NOT EXISTS recurring_blocks (
   id INTEGER PRIMARY KEY,

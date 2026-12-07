@@ -102,12 +102,17 @@ const EN = {
   corporate_invite: (d) => ({
     subject: `${d.company} invited you to PRIVORA`,
     text: `${d.company} gives you access to PRIVORA. Accept: ${d.url}`,
-    html: layout(`${d.company} invited you.`, `Your employer has a <b style="color:#C5A45A">${esc(d.package)}</b> package with PRIVORA. Book private training using company hours.`, { url: d.url, label: 'Accept invitation' }),
+    html: layout(`${d.company} invited you.`, `Your employer has a <b style="color:#C5A45A">${esc(d.package)}</b> package with PRIVORA. Your company trains in fixed time slots; in the app you see them together with your company's door code.`, { url: d.url, label: 'Accept invitation' }),
   }),
   corporate_invoice: (d) => ({
     subject: `Invoice ${d.number} — PRIVORA ${d.package}`,
-    text: `Invoice ${d.number}: ${eur(d.amount)} incl. VAT.`,
-    html: layout(`Invoice ${d.number}`, table([['Package', d.package], ['Period', d.period], ['Excl. VAT', eur(d.net)], ['VAT', eur(d.vat)], ['Total', eur(d.amount)]])),
+    text: `Invoice ${d.number}: ${eur(d.amount)} incl. VAT, to be paid by ${d.due}.`,
+    html: layout(`Invoice ${d.number}`, table([['Package', d.package], ['Period', d.period], ['Excl. VAT', eur(d.net)], ['VAT', eur(d.vat)], ['Total', eur(d.amount)], ['Payment due', `on our account by ${d.due}`]])),
+  }),
+  corporate_invoice_overdue: (d) => ({
+    subject: `Payment reminder — invoice ${d.number}`,
+    text: `Invoice ${d.number} (${eur(d.amount)}) was due on ${d.due} and has not been received yet. Please pay it as soon as possible.`,
+    html: layout('Payment reminder', `We have not yet received payment for invoice <b>${esc(d.number)}</b>, due on ${esc(d.due)}. Please pay it as soon as possible. Already paid? Then you can ignore this message.${table([['Package', d.package], ['Period', d.period], ['Total', eur(d.amount)]])}`),
   }),
 };
 const NL = {
@@ -177,12 +182,17 @@ const NL = {
   corporate_invite: (d) => ({
     subject: `${d.company} nodigt je uit voor PRIVORA`,
     text: `${d.company} geeft je toegang tot PRIVORA. Accepteren: ${d.url}`,
-    html: layout(`${d.company} nodigt je uit.`, `Je werkgever heeft een <b style="color:#C5A45A">${esc(d.package)}</b>-pakket bij PRIVORA. Boek privétrainingen met bedrijfsuren.`, { url: d.url, label: 'Uitnodiging accepteren' }),
+    html: layout(`${d.company} nodigt je uit.`, `Je werkgever heeft een <b style="color:#C5A45A">${esc(d.package)}</b>-pakket bij PRIVORA. Jullie trainen op vaste tijdsloten; in de app zie je die samen met de deurcode van je bedrijf.`, { url: d.url, label: 'Uitnodiging accepteren' }),
   }),
   corporate_invoice: (d) => ({
     subject: `Factuur ${d.number} — PRIVORA ${d.package}`,
-    text: `Factuur ${d.number}: ${eur(d.amount)} incl. btw.`,
-    html: layout(`Factuur ${d.number}`, table([['Pakket', d.package], ['Periode', d.period], ['Excl. btw', eur(d.net)], ['Btw', eur(d.vat)], ['Totaal', eur(d.amount)]])),
+    text: `Factuur ${d.number}: ${eur(d.amount)} incl. btw, te betalen vóór ${d.due}.`,
+    html: layout(`Factuur ${d.number}`, table([['Pakket', d.package], ['Periode', d.period], ['Excl. btw', eur(d.net)], ['Btw', eur(d.vat)], ['Totaal', eur(d.amount)], ['Te betalen', `op onze rekening uiterlijk ${d.due}`]])),
+  }),
+  corporate_invoice_overdue: (d) => ({
+    subject: `Betalingsherinnering — factuur ${d.number}`,
+    text: `Factuur ${d.number} (${eur(d.amount)}) moest betaald zijn op ${d.due} en is nog niet ontvangen. Gelieve ze zo snel mogelijk te betalen.`,
+    html: layout('Betalingsherinnering', `We hebben de betaling van factuur <b>${esc(d.number)}</b>, te betalen uiterlijk ${esc(d.due)}, nog niet ontvangen. Gelieve ze zo snel mogelijk te betalen. Al betaald? Dan mag je dit bericht negeren.${table([['Pakket', d.package], ['Periode', d.period], ['Totaal', eur(d.amount)]])}`),
   }),
 };
 const codeBox = (code) => `<div style="margin:22px 0;padding:18px;border:1px solid #C5A45A;border-radius:12px;text-align:center;font-size:22px;letter-spacing:.2em;color:#C5A45A">${esc(code)}</div>`;

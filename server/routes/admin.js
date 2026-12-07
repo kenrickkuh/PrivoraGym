@@ -181,6 +181,7 @@ r.get('/overview', (req, res) => {
     upcoming_count: get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at > ?", now).n,
     month_revenue: revenueBetween(ms, now + 1),
     income: incomeOverview(now),
+    company_payments: C.paymentControl(now),
     customers: get("SELECT COUNT(*) n FROM users WHERE role != 'admin'").n,
     new_customers_30d: get("SELECT COUNT(*) n FROM users WHERE role != 'admin' AND created_at > ?", now - 30 * 864e5).n,
     corporate_clients: get("SELECT COUNT(*) n FROM corporate_accounts WHERE status='active'").n,
@@ -581,7 +582,7 @@ r.get('/corporate/accounts', (req, res) => {
       (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='invited') invited,
       (SELECT COALESCE(SUM((CAST(substr(end_time,1,2) AS INTEGER)*60 + CAST(substr(end_time,4,2) AS INTEGER)) - (CAST(substr(start_time,1,2) AS INTEGER)*60 + CAST(substr(start_time,4,2) AS INTEGER))),0)
          FROM recurring_blocks b WHERE b.corporate_account_id=a.id AND b.active=1) planned_minutes_per_week
-      FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id ORDER BY a.created_at DESC`).map((a) => ({ ...a, balance: C.balance(a.id, today) })),
+      FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id ORDER BY a.created_at DESC`).map((a) => ({ ...a, balance: C.balance(a.id, today), payment: C.accountPayment(a.id) })),
   });
 });
 /** Weekly fixed hours of a company (planner) and saving that pattern as recurring blocks. */
@@ -669,13 +670,18 @@ r.post('/corporate/accounts/:id/renew', wrap(async (req, res) => {
 r.post('/corporate/invoices/:id/:action', wrap(async (req, res) => {
   const inv = get('SELECT i.*, a.billing_email, p.name pname FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id JOIN corporate_packages p ON p.id=i.package_id WHERE i.id=?', Number(req.params.id));
   if (!inv) fail(404, 'Invoice not found');
-  if (req.params.action === 'paid') run("UPDATE corporate_invoices SET status='paid', paid_at=? WHERE id=? AND status='open'", Date.now(), inv.id);
+  // paid: the owner checked the bank account; paid_on = the day the money arrived (default today)
+  if (req.params.action === 'paid') {
+    const on = isDateStr(req.body?.paid_on) ? req.body.paid_on : localDate(Date.now());
+    if (on > localDate(Date.now())) fail(400, 'The payment date cannot be in the future');
+    run("UPDATE corporate_invoices SET status='paid', paid_at=? WHERE id=? AND status='open'", localToUtc(on, 12 * 60), inv.id);
+  } else if (req.params.action === 'unpaid') run("UPDATE corporate_invoices SET status='open', paid_at=NULL WHERE id=? AND status='paid'", inv.id);
   else if (req.params.action === 'void') run("UPDATE corporate_invoices SET status='void' WHERE id=? AND status='open'", inv.id);
   else if (req.params.action === 'send') {
-    await notify(null, 'corporate_invoice', { number: inv.number, package: inv.pname, amount: inv.amount_cents, vat: inv.vat_cents, net: inv.net_cents, period: `${localDate(inv.period_start)} → ${localDate(inv.period_end)}` }, { to: inv.billing_email });
+    await notify(null, inv.status === 'open' && inv.due_at < Date.now() ? 'corporate_invoice_overdue' : 'corporate_invoice', C.invoiceMail(inv, inv.pname), { to: inv.billing_email });
   } else fail(400, 'Unknown action');
   audit(req.user.id, `admin.invoice_${req.params.action}`, 'corporate_invoice', inv.id);
-  res.json({ invoice: get('SELECT * FROM corporate_invoices WHERE id=?', inv.id) });
+  res.json({ invoice: C.withState(get('SELECT * FROM corporate_invoices WHERE id=?', inv.id)) });
 }));
 
 // ---------------------------------------------------------------- notifications & messages

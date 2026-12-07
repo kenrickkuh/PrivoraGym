@@ -132,6 +132,33 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
   el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
 }
+/** Company payments: due on the last day of the month before the period; the owner confirms them after checking the bank. */
+const payBadge = (i) => ({
+  overdue: `<span class="badge badge-err">Te laat · ${i.days_late} d</span>`,
+  open: `<span class="badge badge-gold">Open · ${i.days_left ? `nog ${i.days_left} d` : 'vandaag'}</span>`,
+  paid_on_time: '<span class="badge badge-ok">Betaald op tijd</span>',
+  paid_late: `<span class="badge badge-warn" style="color:#e8b46a;border-color:rgba(232,180,106,.45)">Betaald · ${i.days_late} d te laat</span>`,
+  void: '<span class="badge">Vervallen</span>',
+}[i.state] || '');
+const payLine = (i) => `te betalen uiterlijk <b style="font-weight:500">${fmt.date(i.due_at)}</b>${i.paid_at ? ` · ontvangen ${fmt.date(i.paid_at)}` : ''}`;
+function markPaid(inv, onDone) {
+  sheet(`<form class="stack" id="mp" style="--gap:14px"><h3 class="h3">Betaling ontvangen</h3>
+    <p class="muted small" style="margin:0">${esc(inv.company || '')} · factuur ${esc(inv.number)} · <b>${eur(inv.amount_cents)}</b><br>Te betalen uiterlijk ${fmt.date(inv.due_at)}.</p>
+    <label class="field"><span>Datum waarop het geld op je rekening stond</span><input class="input" type="date" name="paid_on" value="${todayStr()}" max="${todayStr()}" required></label>
+    <button class="btn btn-gold">Markeren als betaald</button></form>`, {
+    onMount: (el, close) => { $('#mp', el).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { const r = await api('POST', `/api/admin/corporate/invoices/${inv.id}/paid`, { paid_on: e.target.paid_on.value }); close(); toast(r.invoice.state === 'paid_late' ? `Betaald · ${r.invoice.days_late} dag(en) te laat` : 'Betaald op tijd'); onDone(); } catch (err) { toastErr(err); } }); }; },
+  });
+}
+function paymentsPanel(P) {
+  const row = (i, act) => `<div class="list-row"><div class="grow"><div><a href="#/corporate/${i.corporate_account_id}">${esc(i.company)}</a> <span class="muted small">· ${esc(i.number)}</span></div>
+      <div class="muted tiny">periode ${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · ${payLine(i)}</div></div>
+    <b class="num" style="font-weight:500">${eur(i.amount_cents)}</b>${payBadge(i)}${act && i.status === 'open' ? `<button class="btn btn-ghost btn-sm" data-paid="${i.id}">Betaald</button>` : ''}</div>`;
+  return `<div class="card" style="margin-bottom:16px" id="payPanel"><div class="card-head"><span class="panel-title">Betalingen bedrijven</span><span class="small muted">te betalen uiterlijk de laatste dag van de vorige maand</span></div>
+    ${P.overdue.length ? `<div class="small" style="color:#e88a8a;margin:4px 0 2px">Te laat (${P.overdue.length}) · ${eur(P.overdue.reduce((t, i) => t + i.amount_cents, 0))}</div><div class="list">${P.overdue.map((i) => row(i, true)).join('')}</div>` : '<div class="small" style="margin:4px 0 8px">✓ Geen achterstallige betalingen.</div>'}
+    ${P.upcoming.length ? `<div class="small muted" style="margin:14px 0 2px">Binnenkort te betalen</div><div class="list">${P.upcoming.map((i) => row(i, true)).join('')}</div>` : ''}
+    ${P.paid.length ? `<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Recent ontvangen (${P.paid.length})</summary><div class="list">${P.paid.map((i) => row(i, false)).join('')}</div></details>` : ''}
+    <p class="muted tiny" style="margin:10px 0 0">De factuur voor de volgende periode wordt 14 dagen voor de vervaldag automatisch gemaakt en gemaild. Is ze de dag na de vervaldag nog niet betaald, dan krijgt het bedrijf automatisch één herinnering. Controleer je rekening en klik <b>Betaald</b> met de datum waarop het geld binnenkwam.</p></div>`;
+}
 function initGoals(G) {
   drawGoalPeriod(G, 'week', G.weeks.length - 1);
   const jump = () => $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -193,10 +220,12 @@ async function overview() {
   else if (o.payments.mode === 'test') warn.push('Stripe is connected with <b>test keys</b>.');
   if (o.email === 'log') warn.push('Email delivery is not configured (SMTP). Emails are stored in Notifications instead of sent.');
   if (!o.access.hardware_connected) warn.push(`Door hardware not connected (${esc(o.access.label)}). Credentials are issued and validated, but no lock is programmed yet.`);
+  if (o.company_payments.overdue.length) warn.push(`<b>${o.company_payments.overdue.length} bedrijfsfactuur/-facturen te laat</b> — ${o.company_payments.overdue.map((i) => esc(i.company)).join(', ')}. Zie Betalingen bedrijven hieronder.`);
   if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
     <div class="card" id="income" style="margin-bottom:16px"></div>
+    ${paymentsPanel(o.company_payments)}
     ${goalsPanel(o.goals)}
     <div class="grid grid-4">
       ${stat('Revenue this month', eur(m.gross_cents, { round: true }), `${eur(m.net_cents)} excl. VAT · ${eur(m.vat_cents)} VAT`)}
@@ -227,6 +256,8 @@ async function overview() {
         <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
     </div>`;
   drawIncome(o.income);
+  const allInv = [...o.company_payments.overdue, ...o.company_payments.upcoming];
+  view.querySelectorAll('#payPanel [data-paid]').forEach((b) => b.onclick = () => markPaid(allInv.find((i) => i.id === +b.dataset.paid), overview));
   initGoals(o.goals);
   barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
   const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')).filter((h) => +h >= 6 && +h <= 22);
@@ -646,8 +677,8 @@ async function corporate() {
       <label class="field"><span>Description</span><input class="input" name="description" value="${esc(x.description || '')}"></label>
       <div class="row between"><label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}><i></i></span>Active</label><button class="btn btn-ghost btn-sm">Save</button></div></form>`).join('')}</div>
     <div class="panel-title" style="margin:30px 0 12px">Accounts</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Company</th><th>Package</th><th>Employees</th><th>Vaste uren</th><th>Period ends</th><th>Renewal</th><th>Status</th></tr></thead><tbody>
-    ${a.accounts.map((x) => `<tr class="clickable" data-href="#/corporate/${x.id}"><td>${esc(x.name)} ${sampleBadge(x.is_sample)}<div class="muted tiny">${esc(x.billing_email)}</div></td><td>${esc(x.package_name)} · ${eur(x.monthly_price_cents, { round: true })}/mo</td><td>${x.employees}${x.invited ? ` <span class="muted">(+${x.invited} invited)</span>` : ''}</td><td>${plannedCell(x.id, x.planned_minutes_per_week, x.hours_per_week)}</td><td class="muted">${fmt.date(x.current_period_end)}</td><td>${x.auto_renew ? 'Auto' : 'Manual'}</td><td>${statusB(x.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No corporate accounts yet.</td></tr>'}</tbody></table></div>`;
+    <div class="table-wrap"><table class="table"><thead><tr><th>Company</th><th>Package</th><th>Employees</th><th>Vaste uren</th><th>Betaling</th><th>Period ends</th><th>Renewal</th><th>Status</th></tr></thead><tbody>
+    ${a.accounts.map((x) => `<tr class="clickable" data-href="#/corporate/${x.id}"><td>${esc(x.name)} ${sampleBadge(x.is_sample)}<div class="muted tiny">${esc(x.billing_email)}</div></td><td>${esc(x.package_name)} · ${eur(x.monthly_price_cents, { round: true })}/mo</td><td>${x.employees}${x.invited ? ` <span class="muted">(+${x.invited} invited)</span>` : ''}</td><td>${plannedCell(x.id, x.planned_minutes_per_week, x.hours_per_week)}</td><td>${x.payment ? `${payBadge(x.payment)}<div class="muted tiny" style="margin-top:4px">${x.payment.state.startsWith('paid') ? `laatste: ${fmt.date(x.payment.due_at)}` : `uiterlijk ${fmt.date(x.payment.due_at)}`}</div>` : '—'}</td><td class="muted">${fmt.date(x.current_period_end)}</td><td>${x.auto_renew ? 'Auto' : 'Manual'}</td><td>${statusB(x.status)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No corporate accounts yet.</td></tr>'}</tbody></table></div>`;
   view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = (e) => { if (e.target.closest('[data-stop]')) return; location.hash = tr.dataset.href; });
   view.querySelectorAll('[data-pkg]').forEach((f) => f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/packages/${f.dataset.pkg}`, formData(f)); toast('Package saved'); } catch (err) { toastErr(err); } }); });
   $('#newAcc').onclick = () => sheet(`<form class="stack" id="nf" style="--gap:14px"><h3 class="h3">New corporate account</h3>
@@ -667,7 +698,7 @@ async function corporateDetail({ id }) {
   const a = s.account;
   view.innerHTML = `<div class="row wrap between"><div><h2 class="display" style="font-size:44px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${eur(a.monthly_price_cents)}/month · ${a.hours_per_week} h/week${a.employee_code ? ` · employee code <b class="gold">${esc(a.employee_code)}</b>` : ''}</div></div>
     <div class="row" style="gap:8px">${statusB(a.status)}<button class="btn btn-ghost btn-sm" id="renew">Renew period &amp; invoice</button></div></div>
-    <div class="grid grid-4" style="margin-top:20px">${stat('Vaste uren per week', `${nlNum(plan.rules.reduce((t, x) => t + (hmM(x.end_time) - hmM(x.start_time)), 0) / 60)} u`, `van ${nlNum(a.hours_per_week)} u in het pakket`)}${stat('Employees', s.employees.filter((e) => e.status === 'active').length, `${s.employees.filter((e) => e.status === 'invited').length} invited`)}${stat('Period ends', fmt.date(a.current_period_end), a.auto_renew ? 'auto-renews' : 'manual renewal')}${stat('Open invoices', s.invoices.filter((i) => i.status === 'open').length)}</div>
+    <div class="grid grid-4" style="margin-top:20px">${stat('Vaste uren per week', `${nlNum(plan.rules.reduce((t, x) => t + (hmM(x.end_time) - hmM(x.start_time)), 0) / 60)} u`, `van ${nlNum(a.hours_per_week)} u in het pakket`)}${stat('Employees', s.employees.filter((e) => e.status === 'active').length, `${s.employees.filter((e) => e.status === 'invited').length} invited`)}${stat('Period ends', fmt.date(a.current_period_end), a.auto_renew ? 'auto-renews' : 'manual renewal')}${stat('Betaling', s.invoices.some((i) => i.state === 'overdue') ? `<span style="color:#e88a8a">Te laat</span>` : s.invoices.some((i) => i.state === 'open') ? 'Open' : 'In orde', s.invoices.filter((i) => i.state === 'overdue').length ? `${s.invoices.filter((i) => i.state === 'overdue').length} factuur te laat` : (() => { const n = s.invoices.filter((i) => i.state === 'open').sort((x, y) => x.due_at - y.due_at)[0]; return n ? `volgende uiterlijk ${fmt.date(n.due_at)}` : 'alles betaald'; })())}</div>
     <div class="grid grid-2" style="margin-top:16px;align-items:start">
       <div class="stack">
         <form class="card stack" id="ed" style="--gap:12px"><span class="panel-title">Account</span>
@@ -685,8 +716,10 @@ async function corporateDetail({ id }) {
           <div class="row" style="gap:18px;align-items:center"><div class="display gold" style="font-size:44px;letter-spacing:.18em">${esc(s.access.pin)}</div>
             <div class="grow small">${a.status !== 'active' ? '<span class="badge badge-err">Werkt niet: bedrijf niet actief</span>' : s.access.current ? '<span class="badge badge-ok">Nu geldig</span>' : s.access.next ? `Volgende keer geldig: <b style="font-weight:500">${fmt.dayShort(s.access.next.start_at)} ${fmt.time(s.access.next.start_at - s.access.early_entry_minutes * 60000)}</b>` : '<span class="muted">Nog geen vaste uren ingepland</span>'}</div></div>
           <p class="muted tiny" style="margin:10px 0 0">Eén code voor het hele bedrijf, die de werknemers onderling delen. Ze opent de deur alleen tijdens de vaste uren van dit bedrijf (${s.access.early_entry_minutes} min vooraf tot ${s.access.grace_minutes} min na afloop) en zolang het bedrijf actief is. De werknemers zien de code in de app onder Bedrijf.</p></div>
-        <div class="card"><span class="panel-title">Invoices</span><div class="list" style="margin-top:8px">${s.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · ${eur(i.net_cents)} + VAT ${eur(i.vat_cents)}</div></div><b style="font-weight:500">${eur(i.amount_cents)}</b>${statusB(i.status)}
-          ${i.status === 'open' ? `<button class="btn btn-text small" data-inv="${i.id}" data-act="send">Email</button><button class="btn btn-text small" data-inv="${i.id}" data-act="paid">Mark paid</button><button class="btn btn-text small" data-inv="${i.id}" data-act="void">Void</button>` : ''}</div>`).join('') || '<div class="muted small">No invoices.</div>'}</div></div>
+        <div class="card"><div class="card-head"><span class="panel-title">Facturen &amp; betalingen</span><span class="muted tiny">uiterlijk de laatste dag van de vorige maand</span></div><div class="list" style="margin-top:8px">${s.invoices.map((i) => `<div class="list-row" style="display:block">
+          <div class="row between" style="gap:10px"><div><b style="font-weight:500">${esc(i.number)}</b> <span class="muted small">· ${fmt.date(i.period_start)} – ${fmt.date(i.period_end)}</span></div><div class="row" style="gap:10px"><b style="font-weight:500" class="num">${eur(i.amount_cents)}</b>${payBadge(i)}</div></div>
+          <div class="muted tiny" style="margin-top:4px">${eur(i.net_cents)} + btw ${eur(i.vat_cents)}${i.due_at ? ` · ${payLine(i)}` : ''}${i.reminder_sent_at && i.status === 'open' ? ' · herinnering verstuurd' : ''}</div>
+          ${i.status === 'open' ? `<div class="row" style="gap:6px;margin-top:8px"><button class="btn btn-gold btn-sm" data-paid="${i.id}">Betaald</button><button class="btn btn-text small" data-inv="${i.id}" data-act="send">${i.state === 'overdue' ? 'Herinnering mailen' : 'Mailen'}</button><button class="btn btn-text small" data-inv="${i.id}" data-act="void">Vervallen</button></div>` : i.status === 'paid' ? `<div style="margin-top:6px"><button class="btn btn-text small" data-inv="${i.id}" data-act="unpaid">Toch niet betaald</button></div>` : ''}</div>`).join('') || '<div class="muted small">No invoices.</div>'}</div></div>
         <div class="card"><div class="card-head"><span class="panel-title">Vaste uren</span><a class="btn btn-gold btn-sm" href="#/corporate/${id}/plan">${icon('calendar', 14)} ${plan.rules.length ? 'Vaste uren wijzigen' : 'Vaste uren inplannen'}</a></div>
           <p class="muted tiny" style="margin:0 0 6px">Staan elke week vast in de kalender tot het bedrijf opzegt (status ‘cancelled’).</p><div class="list">${plan.rules.length ? plan.rules.sort((x, y) => Object.keys(WD).indexOf(x.weekday) - Object.keys(WD).indexOf(y.weekday) || x.start_time.localeCompare(y.start_time)).map((x) => `<div class="list-row"><span class="grow" style="text-transform:capitalize">elke ${WD[x.weekday]}</span><span class="num">${x.start_time}–${x.end_time}</span></div>`).join('') : '<div class="muted small">Nog geen vaste uren ingepland. Klik op <b>Vaste uren inplannen</b> en duid de afgesproken uren aan in het weekrooster.</div>'}</div></div>
       </div></div>`;
@@ -708,7 +741,8 @@ async function corporateDetail({ id }) {
   });
   $('#renew').onclick = async () => { if (await confirmSheet({ title: 'Renew this account?', body: 'Extends the period by one month and generates a new invoice.', confirm: 'Renew' })) { await api('POST', `/api/admin/corporate/accounts/${id}/renew`, {}).catch(toastErr); corporateDetail({ id }); } };
   view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They lose access to company hours.', confirm: 'Remove', danger: true })) { await api('POST', `/api/admin/corporate/accounts/${id}/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); corporateDetail({ id }); } });
-  view.querySelectorAll('[data-inv]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/corporate/invoices/${b.dataset.inv}/${b.dataset.act}`, {}).catch(toastErr); toast('Done'); corporateDetail({ id }); }));
+  view.querySelectorAll('[data-inv]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/corporate/invoices/${b.dataset.inv}/${b.dataset.act}`, {}).catch(toastErr); toast(b.dataset.act === 'send' ? 'Gemaild' : 'Done'); corporateDetail({ id }); }));
+  view.querySelectorAll('[data-paid]').forEach((b) => b.onclick = () => markPaid({ ...s.invoices.find((i) => i.id === +b.dataset.paid), company: a.name }, () => corporateDetail({ id })));
 }
 
 /** Weekly fixed hours of one company: click or drag hours in a Mon–Sun grid; saving blocks them every week. */
