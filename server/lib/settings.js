@@ -61,13 +61,15 @@ const DEFAULTS = {
     push_enabled: false,
   },
   goals: {
-    // Owner's break-even and growth targets (financial plan). Hours are rented hours per day.
-    costs_base_cents: 250000,     // monthly costs without own salary
-    costs_salary_cents: 440000,   // monthly costs including own salary
-    target_hours_per_day: 6,      // goal: 6 rented hours a day = 100 % occupancy in the plan
-    ultimate_hours_per_day: 10,   // ultimate goal
-    open_days_per_month: 25,      // rental days per month used in the plan
-    open_days_per_week: 6,        // rental days per week (for the weekly average)
+    // Owner's targets (financial plan), measured on revenue EXCLUDING VAT. Income tax is not part of it.
+    costs_base_cents: 250000,     // fixed monthly costs: break-even
+    costs_salary_cents: 440000,   // costs + own pay
+    own_salary_cents: 150000,     // own pay included in the step above (shown as label)
+    bad_month_cents: 150000,      // below this a month counts as a bad month
+    target_hours_per_day: 6,      // goal: 6 rented hours a day
+    ultimate_hours_per_day: 10,   // ultimate goal: 10 rented hours a day
+    open_days_per_month: 25,      // rental days per month
+    open_days_per_week: 6,        // rental days per week
   },
   business: {
     name: 'PRIVORA',
@@ -172,6 +174,8 @@ function validate(key, v) {
     case 'goals':
       o.costs_base_cents = int(o.costs_base_cents, 0, 100000000, 'Monthly costs');
       o.costs_salary_cents = int(o.costs_salary_cents, o.costs_base_cents, 100000000, 'Monthly costs including salary');
+      o.own_salary_cents = int(o.own_salary_cents, 0, 100000000, 'Own salary');
+      o.bad_month_cents = int(o.bad_month_cents, 0, o.costs_base_cents, 'Bad month threshold');
       o.target_hours_per_day = int(o.target_hours_per_day, 1, 24, 'Goal (hours per day)');
       o.ultimate_hours_per_day = int(o.ultimate_hours_per_day, o.target_hours_per_day, 24, 'Ultimate goal (hours per day)');
       o.open_days_per_month = int(o.open_days_per_month, 1, 31, 'Rental days per month');

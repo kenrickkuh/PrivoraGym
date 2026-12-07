@@ -63,46 +63,68 @@ function walletStats() {
 function monthStart(ts) { const p = parts(ts); return localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0); }
 
 /**
- * Goals are measured on the revenue that actually comes in (same figure as "Revenue": bookings incl. VAT,
- * open sessions once, after discounts and real refunds, plus paid corporate invoices).
- * Thresholds from the financial plan, as revenue:
- *   - costs without / with own salary: the monthly costs (€2.500 / €4.400)
- *   - goal / ultimate goal: hours per day × hourly price × rental days per month (6 × €40 × 25 = €6.000)
- * Weekly thresholds = monthly ÷ rental days per month × rental days per week.
- * Hours per day are shown only as an equivalent (revenue ÷ hourly price).
+ * Goals (owner's financial plan), all on revenue EXCLUDING VAT — VAT is not the owner's money, income tax
+ * (on the yearly profit) is not taken into account. Revenue = the "Revenue" figure of Finance excl. VAT:
+ * bookings (open sessions once, after discounts), minus real refunds, plus paid corporate invoices, dated on the
+ * day the money comes in (booking date).
+ *   Monthly steps: fixed costs (break-even) · costs + own pay · goal (6 h/day) · ultimate (10 h/day)
+ *   Hour goals in money: hours/day × hourly price excl. VAT × rental days (per month or per week).
+ *   Cost steps per week: monthly × 12 / 52.
+ * Rating of a week / month: excellent ≥ ultimate · good ≥ goal · pay earned ≥ costs + pay ·
+ * break-even ≥ costs · below break-even ≥ bad threshold · bad below that.
  */
 function rentedHours(from, to) {
   return all("SELECT start_at, end_at FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at >= ? AND start_at < ?", from, to)
     .reduce((h, x) => h + (x.end_at - x.start_at) / 3600000, 0);
 }
-function goalsData(now = Date.now()) {
+const RATINGS = [
+  ['ultimate', 'excellent', 'Uitstekend'], ['target', 'good', 'Goed'], ['salary', 'pay', 'Loon verdiend'],
+  ['base', 'breakeven', 'Break-even'], ['bad', 'below', 'Onder break-even'],
+];
+function goalSteps() {
   const g = S.getSetting('goals');
-  const price = S.getSetting('pricing').hourly_price_cents;
-  const perWeek = (monthly) => Math.round((monthly / g.open_days_per_month) * g.open_days_per_week);
-  const hoursGoal = (h) => h * price * g.open_days_per_month;
-  const ms = [
-    { key: 'base', label: 'Kosten gedekt', sub: 'zonder eigen loon', month_cents: g.costs_base_cents },
-    { key: 'salary', label: 'Kosten + loon', sub: 'met eigen loon', month_cents: g.costs_salary_cents },
-    { key: 'target', label: 'Doel', sub: `${g.target_hours_per_day} u/dag verhuurd`, month_cents: hoursGoal(g.target_hours_per_day) },
-    { key: 'ultimate', label: 'Ultiem doel', sub: `${g.ultimate_hours_per_day} u/dag verhuurd`, month_cents: hoursGoal(g.ultimate_hours_per_day) },
-  ].map((m) => ({ ...m, week_cents: perWeek(m.month_cents), hours_per_day: price ? m.month_cents / price / g.open_days_per_month : 0 }));
-  const today = localDate(now);
-  const ws = weekStart(today);
-  const week = (start) => {
+  const pr = S.getSetting('pricing');
+  const exVat = Math.round(pr.hourly_price_cents * 10000 / (10000 + pr.vat_rate_bp));
+  const wk = (m) => Math.round((m * 12) / 52);
+  const steps = [
+    { key: 'base', label: 'Break-even', sub: 'vaste kosten gedekt', month_cents: g.costs_base_cents, week_cents: wk(g.costs_base_cents) },
+    { key: 'salary', label: 'Kosten + loon', sub: 'loon voor jezelf', salary_cents: g.own_salary_cents, month_cents: g.costs_salary_cents, week_cents: wk(g.costs_salary_cents) },
+    { key: 'target', label: `${g.target_hours_per_day} uur per dag`, sub: 'goede maand', month_cents: g.target_hours_per_day * exVat * g.open_days_per_month, week_cents: g.target_hours_per_day * exVat * g.open_days_per_week },
+    { key: 'ultimate', label: `${g.ultimate_hours_per_day} uur per dag`, sub: 'uitstekende maand', month_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_month, week_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_week },
+  ];
+  return { g, steps, exVat, bad: { month_cents: g.bad_month_cents, week_cents: wk(g.bad_month_cents) } };
+}
+function rate(value, steps, bad, unit) {
+  const level = (k) => (k === 'bad' ? bad[unit] : steps.find((x) => x.key === k)[unit]);
+  for (const [k, key, label] of RATINGS) if (value >= level(k)) return { key, label };
+  return { key: 'bad', label: 'Slecht' };
+}
+function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
+  const { g, steps, exVat, bad } = goalSteps();
+  const ws = weekStart(localDate(now));
+  const weeks = Array.from({ length: weeksBack }, (_, i) => {
+    const start = addDays(ws, (i - weeksBack + 1) * 7);
     const a = localToUtc(start, 0); const b = localToUtc(addDays(start, 7), 0);
     const rev = revenueBetween(a, Math.min(b, now + 1));
-    return { start, revenue_cents: rev.gross_cents, net_cents: rev.net_cents, hours: rentedHours(a, b) };
-  };
+    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, gross_cents: rev.gross_cents, hours: rentedHours(a, b),
+      reached: steps.map((x) => rev.net_cents >= x.week_cents), rating: rate(rev.net_cents, steps, bad, 'week_cents') };
+  });
   const p = parts(now);
-  const mStart = `${p.y}-${String(p.m).padStart(2, '0')}-01`;
-  const mRev = revenueBetween(localToUtc(mStart, 0), now + 1);
-  const dim = new Date(Date.UTC(p.y, p.m, 0)).getUTCDate();
-  return {
-    settings: g, price_cents: price, milestones: ms,
-    this_week: week(ws), last_week: week(addDays(ws, -7)),
-    weeks: Array.from({ length: 12 }, (_, i) => week(addDays(ws, (i - 11) * 7))),
-    month: { start: mStart, revenue_cents: mRev.gross_cents, net_cents: mRev.net_cents, day: p.d, days_in_month: dim },
-  };
+  const months = Array.from({ length: monthsBack }, (_, i) => {
+    const k = p.y * 12 + (p.m - 1) - (monthsBack - 1 - i);
+    const y = Math.floor(k / 12); const m = (k % 12) + 1;
+    const start = `${y}-${String(m).padStart(2, '0')}-01`;
+    const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    const a = localToUtc(start, 0); const b = localToUtc(next, 0);
+    const rev = revenueBetween(a, Math.min(b, now + 1));
+    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, gross_cents: rev.gross_cents, hours: rentedHours(a, b),
+      reached: steps.map((x) => rev.net_cents >= x.month_cents), rating: rate(rev.net_cents, steps, bad, 'month_cents') };
+  });
+  // only show periods since the business started (first booking or payment)
+  const first = get("SELECT MIN(t) t FROM (SELECT MIN(created_at) t FROM reservations WHERE type != 'blocked' UNION ALL SELECT MIN(created_at) FROM payments)").t || now;
+  const fw = weekStart(localDate(first)); const fp = parts(first); const fm = `${fp.y}-${String(fp.m).padStart(2, '0')}-01`;
+  return { settings: g, price_ex_vat_cents: exVat, steps, bad,
+    weeks: weeks.filter((w) => w.current || w.start >= fw), months: months.filter((m) => m.current || m.start >= fm) };
 }
 
 r.get('/overview', (req, res) => {

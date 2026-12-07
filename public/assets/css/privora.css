@@ -1,3 +1,5 @@
+/* Numbers in the display typeface use Inter (self-hosted): clear lining digits next to the serif headings. */
+@font-face { font-family: "Privora Digits"; src: url(/assets/fonts/inter-latin.woff2) format("woff2"); font-weight: 300 600; font-display: swap; unicode-range: U+0030-0039, U+20AC, U+0025, U+002B, U+2212; }
 /* PRIVORA design system — black dominant, gold accent. */
 :root {
   --bg: #080808;
@@ -17,7 +19,7 @@
   --radius-sm: 12px;
   --shadow: 0 30px 60px -30px rgba(0, 0, 0, .8);
   --ease: cubic-bezier(.2, .7, .1, 1);
-  --display: "Cormorant Garamond", "Cormorant", Georgia, "Times New Roman", serif;
+  --display: "Privora Digits", "Cormorant Garamond", "Cormorant", Georgia, "Times New Roman", serif;
   --sans: "Inter", "Helvetica Neue", Helvetica, Arial, system-ui, sans-serif;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);

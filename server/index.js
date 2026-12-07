@@ -118,7 +118,15 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 const pub = path.join(__dirname, '..', 'public');
 app.use('/uploads', express.static(config.uploadsDir, { maxAge: '7d', fallthrough: false }));
 app.get('/sw.js', (req, res) => { res.set('Cache-Control', 'no-cache'); res.sendFile(path.join(pub, 'sw.js')); });
-app.use(express.static(pub, { extensions: ['html'], maxAge: config.isProd ? '1h' : 0 }));
+// HTML, CSS and JS are revalidated on every load (ETag, cheap 304s) so a deploy never mixes new pages with old styles;
+// images and fonts may be cached for a week.
+app.use(express.static(pub, {
+  extensions: ['html'],
+  setHeaders(res, file) {
+    if (/\.(html|css|js|mjs|webmanifest|json)$/.test(file)) res.set('Cache-Control', 'no-cache');
+    else res.set('Cache-Control', config.isProd ? 'public, max-age=604800' : 'no-cache');
+  },
+}));
 app.get(['/app', '/app/{*rest}'], (req, res) => res.sendFile(path.join(pub, 'app', 'index.html')));
 app.get(['/admin', '/admin/{*rest}'], (req, res) => res.sendFile(path.join(pub, 'admin', 'index.html')));
 

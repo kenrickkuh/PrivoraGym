@@ -55,7 +55,16 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 
 ## Revenue goals (admin overview)
 
-The overview opens with **Omzet & doelen**: the revenue that actually came in this week and this month (incl. VAT, after discounts and refunds, open sessions once, plus paid corporate invoices) against four thresholds from the financial plan — costs without salary (€2.500/month), costs with salary (€4.400/month), goal (6 rented hours/day × hourly price × 25 rental days = €6.000/month) and ultimate goal (10 h/day = €10.000/month). Weekly thresholds = monthly ÷ rental days per month × rental days per week. All values are editable in Admin → Settings → Doelen & kosten.
+The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month:
+
+1. Break-even — fixed costs (€2.500/month)
+2. Costs + own pay (€4.400/month, of which €1.500 for the owner)
+3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
+4. 10 rented hours per day (ultimate goal)
+
+Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. Previous weeks can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €4.400), Break-even (≥ €2.500), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
+
+**Caching:** HTML, CSS and JS are served with `Cache-Control: no-cache` (ETag revalidation) and the service worker fetches code network-first, so a deploy never shows new pages with old styles.
 
 ## Languages
 

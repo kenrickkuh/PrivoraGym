@@ -1,5 +1,5 @@
 /* PRIVORA service worker — app-shell caching. API calls are never cached (bookings & payments must be live). */
-const VERSION = 'privora-v4';
+const VERSION = 'privora-v5';
 const SHELL = [
   '/app/', '/offline.html', '/manifest.webmanifest',
   '/assets/css/privora.css', '/assets/css/app.css', '/assets/js/core.js', '/assets/js/i18n.js', '/assets/js/i18n-nl.js', '/assets/js/app.js',
@@ -21,7 +21,13 @@ self.addEventListener('fetch', (e) => {
       .catch(() => caches.match(e.request).then((r) => r || caches.match(url.pathname.startsWith('/app') ? '/app/' : '/offline.html'))));
     return;
   }
-  // stale-while-revalidate for static assets
+  // code & styles: network first (a new deploy is used immediately), cache only when offline
+  if (/\.(css|js|webmanifest)$/.test(url.pathname)) {
+    e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); } return r; })
+      .catch(() => caches.match(e.request)));
+    return;
+  }
+  // images & fonts: cache first, refreshed in the background
   e.respondWith(caches.match(e.request).then((cached) => {
     const net = fetch(e.request).then((r) => { if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); } return r; }).catch(() => cached);
     return cached || net;

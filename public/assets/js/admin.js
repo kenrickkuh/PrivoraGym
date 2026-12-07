@@ -28,67 +28,70 @@ const sampleBadge = (x) => (x ? '<span class="badge" title="Sample data">Sample<
 const statusB = (s) => `<span class="badge ${({ confirmed: 'badge-ok', succeeded: 'badge-ok', paid: 'badge-ok', active: 'badge-ok', granted: 'badge-ok', sent: 'badge-ok', pending: 'badge-gold', open: 'badge-gold', invited: 'badge-gold', partially_refunded: 'badge-gold', logged: 'badge-gold', scheduled: 'badge-gold', cancelled: 'badge-err', failed: 'badge-err', suspended: 'badge-err', revoked: 'badge-err', denied: 'badge-err', refunded: '' })[s] || ''}">${esc(String(s).replace('_', ' '))}</span>`;
 const typeB = (t) => (t === 'private' ? '<span class="badge badge-gold">Private</span>' : t === 'shared' ? '<span class="badge">Open</span>' : '<span class="badge">Blocked</span>');
 const nlNum = (n, d = 1) => Number(n || 0).toLocaleString('nl-BE', { maximumFractionDigits: d });
-/** Goals panel: the revenue that came in this week / month against break-even, salary, goal and ultimate goal. */
-function goalsPanel(G) {
-  const g = G.settings; const w = G.this_week; const ms = G.milestones;
-  const top = ms[ms.length - 1].week_cents;
+/** Goals panel: revenue excl. VAT per week and per month against the owner's four steps, with history. */
+const RATING_CLS = { excellent: 'rt-excellent', good: 'rt-good', pay: 'rt-pay', breakeven: 'rt-breakeven', below: 'rt-below', bad: 'rt-bad' };
+const ratingB = (r, running) => (running ? `<span class="rt rt-running" title="Tot nu toe: ${r.label}">Loopt nog</span>` : `<span class="rt ${RATING_CLS[r.key]}">${r.label}</span>`);
+const e0 = (c) => eur(Math.round(c / 100) * 100, { round: true });
+const range = (w) => `${fmt.dom(dateNoon(w.start))} – ${fmt.dayShort(dateNoon(w.end)).replace(/^\S+\s/, '')}`;
+const monthName = (m) => new Intl.DateTimeFormat('nl-BE', { month: 'long', year: 'numeric', timeZone: 'Europe/Brussels' }).format(dateNoon(m.start));
+function miniTrack(value, steps, unit) {
+  const top = steps[steps.length - 1][unit];
   const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
-  const rev = w.revenue_cents;
-  const hit = (m, v = rev) => v >= m.week_cents;
-  const next = ms.find((m) => !hit(m));
-  const target = ms.find((m) => m.key === 'target');
-  const e = (c) => eur(c, { round: true });
-  const tile = (m) => {
-    const ok = hit(m); const p = Math.min(1, rev / m.week_cents);
-    return `<div class="goal-tile ${ok ? 'ok' : ''}">
-      <div class="row between"><span class="goal-name">${m.label}</span>${ok ? `<span class="badge badge-ok">${icon('check', 12)} Behaald</span>` : `<span class="muted tiny">${Math.round(p * 100)}%</span>`}</div>
-      <div class="goal-need"><b>${e(m.week_cents)}</b> <span class="muted">per week</span></div>
-      <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
-      <div class="muted tiny">${e(m.month_cents)} per maand · ${m.key === 'base' || m.key === 'salary' ? `${m.sub} · ≈ ${nlNum(m.hours_per_day)} u/dag` : m.sub}</div>
-      <div class="tiny ${ok ? 'gold' : ''}" style="margin-top:4px">${ok ? `${e(rev - m.week_cents)} erboven deze week` : `Nog ${e(m.week_cents - rev)} omzet deze week`}</div></div>`;
-  };
-  const mo = G.month;
-  const mcov = (m) => Math.min(1, mo.revenue_cents / m.month_cents);
-  return `<div class="card goals" style="margin-bottom:16px">
-    <div class="card-head"><span class="panel-title">Omzet &amp; doelen</span><a href="#/settings" class="small gold">Doelen instellen</a></div>
-    <div class="goals-top">
-      <div class="goals-now">
-        <div class="muted tiny goals-eyebrow">Omzet deze week</div>
-        <div class="goals-big"><span class="display">${e(rev)}</span></div>
-        <div class="goals-occ"><b>${Math.round((rev / target.week_cents) * 100)}%</b> van je doel <span class="muted">(${e(target.week_cents)} per week)</span></div>
-        <div class="muted small" style="margin-top:6px">${e(w.net_cents)} excl. btw · ${nlNum(w.hours)} u gepland deze week</div>
-        <div class="muted small">Vorige week ${e(G.last_week.revenue_cents)}</div>
-        <div class="goals-next">${next ? `Volgende mijlpaal: <b>${next.label}</b> — nog ${e(next.week_cents - rev)} deze week` : '<b>Ultiem doel behaald.</b> Uitzonderlijk.'}</div>
-      </div>
-      <div class="goals-scale" role="img" aria-label="Omzet deze week ${e(rev)} op een schaal tot ${e(top)}">
-        <div class="goals-labels">${ms.map((m) => `<div class="gl ${hit(m) ? 'hit' : ''} ${m.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(m.week_cents)}"><b>${e(m.week_cents)}</b><span>${m.label}</span></div>`).join('')}</div>
-        <div class="goals-track">
-          <i class="fill-done" style="width:${pos(rev)}"></i>
-          ${ms.map((m) => `<span class="mk ${hit(m) ? 'hit' : ''}" style="left:${pos(m.week_cents)}"></span>`).join('')}
-          <span class="mk-last" style="left:${pos(G.last_week.revenue_cents)}" title="Vorige week"></span>
-        </div>
-        <div class="goals-axis"><span>€ 0</span><span>per week</span></div>
-        <div class="goals-legend"><span><i class="lg-done"></i>Omzet deze week</span><span><i class="lg-last"></i>Vorige week</span></div>
-      </div>
+  return `<div class="mini-track"><i style="width:${pos(value)}"></i>${steps.map((x) => `<span style="left:${pos(x[unit])}" class="${value >= x[unit] ? 'hit' : ''}"></span>`).join('')}</div>`;
+}
+function goalsPanel(G) {
+  return `<div class="card goals" style="margin-bottom:16px" id="goals">
+    <div class="card-head"><span class="panel-title">Omzet &amp; doelen <span class="muted" style="letter-spacing:.08em">· excl. btw</span></span><a href="#/settings" class="small gold">Doelen instellen</a></div>
+    <div id="goalWeek"></div>
+    <div class="goals-hist">
+      <div><div class="goals-eyebrow">Weken</div><div class="hist-list" id="weekList">${G.weeks.slice().reverse().map((w) => {
+        const i = G.weeks.indexOf(w);
+        return `<button class="hist-row" data-w="${i}"><span class="hist-when">${w.current ? 'Deze week' : range(w)}</span>${miniTrack(w.net_cents, G.steps, 'week_cents')}<span class="hist-amt">${e0(w.net_cents)}</span>${ratingB(w.rating, w.current)}</button>`;
+      }).join('')}</div></div>
+      <div><div class="goals-eyebrow">Maanden</div><div class="hist-list">${G.months.slice().reverse().map((m) => `<div class="hist-row"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</div>`).join('')}</div>
+        <div class="rt-legend">
+          ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
+        </div></div>
     </div>
-    <div class="goal-tiles">${ms.map(tile).join('')}</div>
-    <div class="goals-bottom">
-      <div><div class="muted tiny goals-eyebrow">Omzet per week · laatste 12 weken</div><div class="chart" id="goalWeeks"></div></div>
-      <div class="goals-month"><div class="muted tiny goals-eyebrow">Deze maand · dag ${mo.day} van ${mo.days_in_month}</div>
-        <div class="goals-big" style="margin-top:6px"><span class="display" style="font-size:40px">${e(mo.revenue_cents)}</span></div>
-        <div class="muted small">${e(mo.net_cents)} excl. btw</div>
-        ${ms.map((m) => `<div class="cov"><div class="row between small"><span>${m.label}</span><span>${e(m.month_cents)}</span></div><div class="goal-bar ${mcov(m) >= 1 ? 'full' : ''}"><i style="width:${mcov(m) * 100}%"></i></div><div class="muted tiny">${mcov(m) >= 1 ? 'Behaald deze maand' : `${Math.round(mcov(m) * 100)}% · nog ${e(m.month_cents - mo.revenue_cents)}`}</div></div>`).join('')}
-      </div>
-    </div>
-    <p class="muted tiny" style="margin:14px 0 0">Gemeten op de echte omzet (incl. btw, na kortingen en terugbetalingen, open sessies één keer, plus betaalde bedrijfsfacturen), geboekt op de dag van de boeking. Doelen uit je financieel plan: maandkosten ${e(ms[0].month_cents)} en ${e(ms[1].month_cents)}; doel ${g.target_hours_per_day} u en ultiem ${g.ultimate_hours_per_day} u per dag × ${e(G.price_cents)} × ${g.open_days_per_month} verhuurdagen. Weekdoel = maanddoel ÷ ${g.open_days_per_month} × ${g.open_days_per_week} dagen.</p>
+    <p class="muted tiny" style="margin:16px 0 0">Omzet excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in), na kortingen en terugbetalingen, open sessies één keer, plus betaalde bedrijfsfacturen — op de dag dat het geld binnenkomt. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
   </div>`;
 }
-function drawGoalWeeks(G) {
-  const el = $('#goalWeeks'); if (!el) return;
-  const ms = G.milestones; const top = ms[ms.length - 1].week_cents;
-  const max = Math.max(top, ...G.weeks.map((x) => x.revenue_cents));
-  barChart(el, G.weeks.map((x, i) => ({ label: fmt.dom(dateNoon(x.start)), tipLabel: `Week van ${fmt.dayShort(dateNoon(x.start))}${i === G.weeks.length - 1 ? ' (deze week)' : ''}`, value: x.revenue_cents, ghost: i === G.weeks.length - 1, extra: `${eur(x.net_cents)} excl. btw · ${nlNum(x.hours)} u` })),
-    { height: 230, max, ticks: [0, max / 2, max], refs: ms.map((m) => ({ value: m.week_cents, label: m.label, cls: `ref-${m.key}` })) });
+function drawGoalWeek(G, i) {
+  const el = $('#goalWeek'); if (!el) return;
+  const w = G.weeks[i]; const S = G.steps; const top = S[S.length - 1].week_cents;
+  const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
+  const v = w.net_cents; const next = S.find((x) => v < x.week_cents);
+  el.innerHTML = `<div class="goals-top">
+    <div class="goals-now">
+      <div class="week-nav"><button class="icon-btn" id="wPrev" ${i === 0 ? 'disabled' : ''} aria-label="Vorige week">${icon('back', 16)}</button>
+        <div><div class="goals-eyebrow">${w.current ? 'Deze week' : 'Week'}</div><div class="week-range">${range(w)}</div></div>
+        <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende week" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
+      <div class="goals-big"><span class="display">${e0(v)}</span>${ratingB(w.rating, w.current)}</div>
+      <div class="muted small">omzet excl. btw · ${e0(w.gross_cents)} incl. btw · ${nlNum(w.hours)} u verhuurd</div>
+      ${w.current ? `<div class="goals-next">${next ? `Volgende stap: <b>${next.label}</b> — nog ${e0(next.week_cents - v)} deze week` : '<b>Ultiem doel gehaald deze week.</b>'}</div>` : ''}
+    </div>
+    <div class="goals-scale">
+      <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map((x) => `<div class="gl ${v >= x.week_cents ? 'hit' : ''}" style="left:${pos(x.week_cents)}"><b>${e0(x.week_cents)}</b><span>${x.label}</span></div>`).join('')}</div>
+      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${S.map((x) => `<span class="mk ${v >= x.week_cents ? 'hit' : ''}" style="left:${pos(x.week_cents)}"></span>`).join('')}</div>
+      <div class="goals-labels below">${S.filter((x, k) => k % 2 === 1).map((x) => `<div class="gl ${v >= x.week_cents ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x.week_cents)}"><b>${e0(x.week_cents)}</b><span>${x.label}</span></div>`).join('')}</div>
+      <div class="goals-axis"><span>€ 0</span><span>per week, excl. btw</span></div>
+    </div></div>
+    <div class="goal-tiles">${S.map((x, k) => {
+      const ok = v >= x.week_cents; const p = Math.min(1, v / x.week_cents);
+      return `<div class="goal-tile ${ok ? 'ok' : w.current ? '' : 'miss'}">
+        <div class="row between"><span class="goal-name">${k + 1}. ${x.label}</span>${ok ? `<span class="badge badge-ok">${icon('check', 12)} Gehaald</span>` : w.current ? `<span class="muted tiny">${Math.round(p * 100)}%</span>` : '<span class="badge badge-err">Niet gehaald</span>'}</div>
+        <div class="goal-need"><b>${e0(x.week_cents)}</b> <span class="muted">per week</span></div>
+        <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
+        <div class="muted tiny">${e0(x.month_cents)} per maand · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
+        ${!ok && w.current ? `<div class="tiny" style="margin-top:4px">Nog ${e0(x.week_cents - v)} deze week</div>` : ''}</div>`;
+    }).join('')}</div>`;
+  $('#wPrev').onclick = () => drawGoalWeek(G, i - 1);
+  $('#wNext').onclick = () => drawGoalWeek(G, i + 1);
+  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', +b.dataset.w === i));
+}
+function initGoals(G) {
+  drawGoalWeek(G, G.weeks.length - 1);
+  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.onclick = () => { drawGoalWeek(G, +b.dataset.w); $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
 }
 const pctf = (x) => `${Math.round(x * 100)}%`;
 const hrs = (m) => `${(m / 60).toLocaleString('en', { maximumFractionDigits: 1 })} h`;
@@ -177,7 +180,7 @@ async function overview() {
         <div class="kv"><span>Open wallet balances (prepaid)</span><span>${eur(o.wallet.outstanding_cents)}</span></div>
         <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
     </div>`;
-  drawGoalWeeks(o.goals);
+  initGoals(o.goals);
   barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
   const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')).filter((h) => +h >= 6 && +h <= 22);
   barChart($('#hours'), hoursAll.map((h) => ({ label: h, tipLabel: `${h}:00`, value: o.popular_hours.find((x) => x.hour === h)?.count || 0 })), { fmtV: (v) => String(Math.round(v)), height: 200 });
@@ -545,11 +548,13 @@ async function settings() {
       <form class="card stack" data-g="opening_hours" style="--gap:6px"><span class="panel-title">Opening hours</span>${days.map((d) => `<div class="hours-row"><span class="small" style="text-transform:capitalize">${d}</span><input class="input" type="time" name="${d}.open" value="${S.opening_hours[d].open}"><input class="input" type="time" name="${d}.close" value="${S.opening_hours[d].close}"><label class="row tiny" style="gap:6px"><input type="checkbox" name="${d}.closed" ${S.opening_hours[d].closed ? 'checked' : ''}>Closed</label></div>`).join('')}<button class="btn btn-gold btn-sm">Save hours</button></form>
       <form class="card stack" data-g="cancellation" style="--gap:12px"><span class="panel-title">Cancellation &amp; refunds</span><div class="grid grid-2">
         ${num('cancellation', 'full_refund_hours', 'Full refund if ≥ hours before')}${num('cancellation', 'partial_refund_hours', 'Partial refund if ≥ hours before')}${num('cancellation', 'partial_refund_percent', 'Partial refund %')}${num('cancellation', 'corporate_restore_hours', 'Company hours restored if ≥ hours')}</div><button class="btn btn-gold btn-sm">Save policy</button></form>
-      <form class="card stack" data-g="goals" style="--gap:12px"><span class="panel-title">Doelen &amp; kosten</span><div class="grid grid-2">
-        <label class="field"><span>Maandkosten zonder loon (€)</span><input class="input" type="number" step="1" data-cents="costs_base_cents" value="${S.goals.costs_base_cents / 100}"></label>
-        <label class="field"><span>Maandkosten met loon (€)</span><input class="input" type="number" step="1" data-cents="costs_salary_cents" value="${S.goals.costs_salary_cents / 100}"></label>
-        ${num('goals', 'target_hours_per_day', 'Doel (verhuurde uren per dag)')}${num('goals', 'ultimate_hours_per_day', 'Ultiem doel (uren per dag)')}${num('goals', 'open_days_per_month', 'Verhuurdagen per maand')}${num('goals', 'open_days_per_week', 'Verhuurdagen per week')}</div>
-        <p class="muted tiny" style="margin:0">Het break-evenpunt = maandkosten ÷ (uurprijs × verhuurdagen per maand). Zichtbaar op het Overzicht.</p><button class="btn btn-gold btn-sm">Doelen opslaan</button></form>
+      <form class="card stack" data-g="goals" style="--gap:12px"><span class="panel-title">Doelen &amp; kosten (excl. btw)</span><div class="grid grid-2">
+        <label class="field"><span>Vaste kosten per maand — break-even (€)</span><input class="input" type="number" step="1" data-cents="costs_base_cents" value="${S.goals.costs_base_cents / 100}"></label>
+        <label class="field"><span>Kosten + eigen loon per maand (€)</span><input class="input" type="number" step="1" data-cents="costs_salary_cents" value="${S.goals.costs_salary_cents / 100}"></label>
+        <label class="field"><span>Waarvan loon voor jezelf (€)</span><input class="input" type="number" step="1" data-cents="own_salary_cents" value="${S.goals.own_salary_cents / 100}"></label>
+        <label class="field"><span>Slechte maand onder (€)</span><input class="input" type="number" step="1" data-cents="bad_month_cents" value="${S.goals.bad_month_cents / 100}"></label>
+        ${num('goals', 'target_hours_per_day', 'Doel: verhuurde uren per dag')}${num('goals', 'ultimate_hours_per_day', 'Ultiem doel: uren per dag')}${num('goals', 'open_days_per_month', 'Verhuurdagen per maand')}${num('goals', 'open_days_per_week', 'Verhuurdagen per week')}</div>
+        <p class="muted tiny" style="margin:0">Alles wordt vergeleken met de omzet excl. btw. Te zien bovenaan het Overzicht.</p><button class="btn btn-gold btn-sm">Doelen opslaan</button></form>
       <form class="card stack" data-g="wallet" style="--gap:12px"><span class="panel-title">Wallet</span><div class="grid grid-2">
         <label class="field"><span>Minimum top-up (€)</span><input class="input" type="number" step="1" data-cents="min_topup_cents" value="${S.wallet.min_topup_cents / 100}"></label>
         <label class="field"><span>Maximum top-up (€)</span><input class="input" type="number" step="1" data-cents="max_topup_cents" value="${S.wallet.max_topup_cents / 100}"></label>
