@@ -477,12 +477,14 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   assert.equal(wk.days.length, 7);
   const cell = wk.days.flatMap((d) => d.slots).find((x) => x.start_at === t(dB, 14));
   assert.equal(cell.reservation.company, 'Team BV');
+  // Bronze = 2 h per week: 14:00 is already fixed, so two more hours in that week are refused, one more is fine
   r = await admin('POST', '/api/admin/block-many', { start_ats: [t(dB, 15), t(dB, 16)], corporate_account_id: accId });
+  assert.equal(r.status, 409); assert.equal(r.body.code, 'package_limit');
+  assert.equal((await slotOf(outsider, dB, 15)).status, 'available', 'nothing blocked when refused');
+  r = await admin('POST', '/api/admin/block-many', { start_ats: [t(dB, 15)], corporate_account_id: accId });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  const many = get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at IN (?,?)", t(dB, 15), t(dB, 16));
-  assert.ok(many);
-  assert.equal((await slotOf(emp, dB, 16)).status, 'booked');
-  const ids = [t(dB, 15), t(dB, 16)].map((x) => get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at=?", x).id);
+  assert.equal((await slotOf(emp, dB, 15)).status, 'booked');
+  const ids = [t(dB, 15)].map((x) => get("SELECT id FROM reservations WHERE type='blocked' AND status='confirmed' AND start_at=?", x).id);
   // fixed company hours cannot be released from the calendar (only via the planner or when the company cancels)
   r = await admin('POST', '/api/admin/unblock-many', { ids });
   assert.equal(r.status, 409); assert.equal(r.body.code, 'company_fixed');
@@ -519,6 +521,11 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   r = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '16:00' }, { weekday: wdB, time: '17:00' }], note: 'Team' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.rules_added, 1, 'two adjacent hours become one rule');
+  // never more than the package (Bronze: 2 h per week), not in the planner and not via Vaste blokkeringen
+  const over = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: ['16:00', '17:00', '18:00'].map((time) => ({ weekday: wdB, time })) });
+  assert.equal(over.status, 409); assert.equal(over.body.code, 'package_limit');
+  const over2 = await admin('POST', '/api/admin/recurring-blocks', { weekdays: [wdB], start_time: '19:00', end_time: '20:00', corporate_account_id: accId });
+  assert.equal(over2.status, 409); assert.equal(over2.body.code, 'package_limit');
   assert.equal(r.body.pattern.rules[0].start_time, '16:00'); assert.equal(r.body.pattern.rules[0].end_time, '18:00');
   assert.equal((await slotOf(emp, dB, 17)).status, 'booked');
   // shrink to 16:00 only: the old rule stops, a new one is made

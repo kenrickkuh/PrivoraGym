@@ -17,7 +17,7 @@
 const { get, all, run, insert, tx, audit } = require('../db');
 const { getSetting, slotPriceCents } = require('./settings');
 const {
-  fail, localToUtc, localDate, localTime, weekdayOf, hm, isDateStr, splitCents, vatSplit, reference, fmtDateTime, addDays,
+  fail, localToUtc, localDate, localTime, weekdayOf, hm, isDateStr, splitCents, vatSplit, reference, fmtDateTime, addDays, weekStart,
 } = require('./util');
 const discounts = require('./discounts');
 const payments = require('./payments');
@@ -628,7 +628,29 @@ function assertAdminSlot(startAt) {
   if (startAt <= Date.now()) fail(400, 'This time slot has already started or is too soon', 'slot_past');
   return slot;
 }
+/**
+ * A company never gets more fixed hours than its package: per week (one-off company blocks) and in its weekly pattern
+ * (recurring rules). The limit is the package's hours per week.
+ */
+const nlH = (m) => String(Math.round((m / 60) * 10) / 10).replace('.', ',');
+function packageMinutes(companyId) {
+  const r = get('SELECT p.hours_per_week FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', companyId);
+  return Math.round((r ? r.hours_per_week : 0) * 60);
+}
+function assertCompanyWeek(companyId, slot) {
+  const max = packageMinutes(companyId);
+  const ws = weekStart(localDate(slot.start_at));
+  const from = localToUtc(ws, 0); const to = localToUtc(addDays(ws, 7), 0);
+  const used = get(`SELECT COALESCE(SUM((end_at - start_at) / 60000), 0) n FROM reservations WHERE corporate_account_id=? AND type='blocked' AND status='confirmed' AND start_at >= ? AND start_at < ?`, companyId, from, to).n;
+  if (used + (slot.end_at - slot.start_at) / 60000 > max) {
+    fail(409, `Het pakket van dit bedrijf heeft ${nlH(max)} u per week en de week van ${ws.split('-').reverse().join('/')} heeft al ${nlH(used)} u. Haal eerst een uur weg.`, 'package_limit');
+  }
+}
+function plannedRuleMinutes(companyId) {
+  return all('SELECT start_time, end_time FROM recurring_blocks WHERE corporate_account_id=? AND active=1', companyId).reduce((t, r) => t + hm(r.end_time) - hm(r.start_time), 0);
+}
 function insertHold(actor, slot, { notes, companyId, recurringId }) {
+  if (companyId && !recurringId) assertCompanyWeek(companyId, slot);
   return insert(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, created_by, source, notes, corporate_account_id, recurring_id, created_at, updated_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('BLK'), 'blocked', 'confirmed', slot.start_at, slot.end_at, 0, 0, 0, actor?.id || null, 'admin',
   notes || (companyId ? 'Reserved for company' : 'Blocked'), companyId || null, recurringId || null, Date.now(), Date.now());
@@ -731,6 +753,10 @@ function createRecurring(actor, b) {
   const until = isDateStr(b.valid_until) && !cid0 ? b.valid_until : null; // company hours have no end date: they run until the company cancels
   if (until && until < from) fail(400, 'The end date must be after the start date');
   const cid = assertCompany(b.corporate_account_id);
+  if (cid) {
+    const max = packageMinutes(cid); const now = plannedRuleMinutes(cid); const add = (hm(b.end_time) - hm(b.start_time)) * weekdays.length;
+    if (now + add > max) fail(409, `Het pakket heeft ${nlH(max)} u per week; er is al ${nlH(now)} u ingepland en dit voegt ${nlH(add)} u toe.`, 'package_limit');
+  }
   const ids = weekdays.map((wd) => insert(`INSERT INTO recurring_blocks (corporate_account_id, weekday, start_time, end_time, valid_from, valid_until, note, active, created_by, created_at)
     VALUES (?,?,?,?,?,?,?,1,?,?)`, cid, wd, b.start_time, b.end_time, from, until, String(b.note || '').slice(0, 200) || null, actor.id, Date.now()));
   const res = { ids, created: 0, conflicts: [] };
@@ -795,6 +821,8 @@ function saveCompanyPattern(actor, companyId, b = {}) {
     if (s.taken) fail(409, `${h.time} is already fixed for ${s.taken}`, 'slot_taken');
     want.add(`${h.weekday} ${h.time}`);
   }
+  const max = Math.round(P.account.hours_per_week * 60);
+  if (want.size * P.duration_minutes > max) fail(409, `Het pakket heeft maximaal ${nlH(max)} u per week; je koos ${nlH(want.size * P.duration_minutes)} u.`, 'package_limit');
   const slotsIn = (r) => P.days.find((d) => d.weekday === r.weekday).slots.filter((s) => hm(s.time) >= hm(r.start_time) && hm(s.time) < hm(r.end_time));
   const keep = P.rules.filter((r) => { const ss = slotsIn(r); return ss.length && ss.every((s) => want.has(`${r.weekday} ${s.time}`)); });
   const stop = P.rules.filter((r) => !keep.includes(r));

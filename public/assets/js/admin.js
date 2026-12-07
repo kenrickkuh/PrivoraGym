@@ -763,7 +763,7 @@ async function corporatePlan({ id }, q = {}) {
   view.innerHTML = `${q.new ? `<div class="notice" style="margin-bottom:16px">${icon('check', 18)}<div class="grow small"><b>${esc(a.name)} is aangemaakt.</b> Kies nu de vaste uren die jullie samen hebben afgesproken. Ze worden elke week automatisch geblokkeerd en blijven vast staan tot het bedrijf opzegt. <a class="gold" href="#/corporate/${id}">Later inplannen</a></div></div>` : ''}
     <div class="row wrap between" style="gap:14px;margin-bottom:16px"><div><h2 class="display" style="font-size:38px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${a.hours_per_week} u per week in het pakket</div></div>
       <div class="plan-count"><div class="display" id="pc"></div><div class="mini-track"><i id="pbar"></i></div><div class="muted tiny" id="pmsg"></div></div></div>
-    <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren. Dit vaste weekrooster geldt elke week, tot het bedrijf opzegt.</span></div>
+    <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren, maximaal ${nlNum(a.hours_per_week)} u (het pakket). Dit vaste weekrooster geldt elke week, tot het bedrijf opzegt.</span></div>
     <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
       <div class="wc-h"></div>${P.days.map((d) => `<div class="wc-h"><b style="text-transform:capitalize">${WD[d.weekday]}</b></div>`).join('')}
       ${times.map((t) => `<div class="wc-t">${t}</div>${P.days.map((d) => cell(d, t)).join('')}`).join('')}
@@ -777,14 +777,25 @@ async function corporatePlan({ id }, q = {}) {
     const h = sel.size * per; const goal = a.hours_per_week;
     $('#pc').textContent = `${nlNum(h)} u / ${nlNum(goal)} u`;
     $('#pbar').style.width = `${Math.min(100, goal ? (h / goal) * 100 : 0)}%`;
-    $('#pmsg').textContent = h < goal ? `Nog ${nlNum(goal - h)} u in te plannen` : h > goal ? `${nlNum(h - goal)} u meer dan het pakket` : 'Pakket volledig ingepland';
+    $('#pmsg').textContent = h < goal ? `Nog ${nlNum(goal - h)} u in te plannen` : h > goal ? `${nlNum(h - goal)} u te veel — haal uren weg (maximum ${nlNum(goal)} u)` : 'Maximum bereikt · pakket volledig ingepland';
+    $('#pmsg').style.color = h > goal ? '#e88a8a' : '';
+    view.querySelector('.wc-grid').classList.toggle('plan-full', h >= goal);
     const changed = sel.size !== initial.size || [...sel].some((k) => !initial.has(k));
-    $('#pSave').disabled = !changed;
+    $('#pSave').disabled = !changed || h > goal;
   };
-  let drag = null;
+  // never more hours than the package: adding stops at the limit
+  const maxSlots = Math.floor((a.hours_per_week * 60) / P.duration_minutes + 1e-9);
+  let drag = null; let warned = false;
+  const apply = (c) => {
+    const k = c.dataset.k;
+    if (drag === 'remove') { sel.delete(k); return; }
+    if (sel.has(k)) return;
+    if (sel.size >= maxSlots) { if (!warned) { warned = true; toast(`Maximum bereikt: het ${a.package_name}-pakket heeft ${nlNum(a.hours_per_week)} u per week. Haal eerst een uur weg om een ander te kiezen.`); c.classList.add('wc-deny'); setTimeout(() => c.classList.remove('wc-deny'), 400); } return; }
+    sel.add(k);
+  };
   view.querySelectorAll('[data-k]').forEach((c) => {
-    c.addEventListener('pointerdown', (e) => { e.preventDefault(); drag = sel.has(c.dataset.k) ? 'remove' : 'add'; sel[drag === 'add' ? 'add' : 'delete'](c.dataset.k); refresh(); });
-    c.addEventListener('pointerenter', () => { if (drag) { sel[drag === 'add' ? 'add' : 'delete'](c.dataset.k); refresh(); } });
+    c.addEventListener('pointerdown', (e) => { e.preventDefault(); warned = false; drag = sel.has(c.dataset.k) ? 'remove' : 'add'; apply(c); refresh(); });
+    c.addEventListener('pointerenter', () => { if (drag) { apply(c); refresh(); } });
   });
   window.addEventListener('pointerup', () => { drag = null; });
   $('#pReset').onclick = () => { sel.clear(); initial.forEach((k) => sel.add(k)); refresh(); };
