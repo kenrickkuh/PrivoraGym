@@ -654,3 +654,39 @@ test('company payments: due the last day of the previous month, advance invoice,
   r = await admin('POST', `/api/admin/corporate/invoices/${inv2.id}/unpaid`);
   assert.equal(r.body.invoice.state, 'open');
 });
+
+test('earnings: fixed company hours count as revenue excl. VAT, spread over the month; private separate', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages.find((x) => x.code === 'PLATINUM');
+  const r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Earn BV', billing_email: 'b@earn.example', package_id: pk.id });
+  const id = r.body.id;
+  // 4 h per week: Tuesday and Thursday 07:00-09:00
+  const plan = await admin('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours: [['tue', '07:00'], ['tue', '08:00'], ['thu', '07:00'], ['thu', '08:00']].map(([weekday, time]) => ({ weekday, time })) });
+  assert.equal(plan.status, 200, JSON.stringify(plan.body));
+  // next month: all company hours lie in the future -> expected, and together they are worth the package excl. VAT
+  const p = util.localDate(Date.now()); let y = +p.slice(0, 4); let m = +p.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
+  const next = `${y}-${String(m).padStart(2, '0')}-01`;
+  const v = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body;
+  const { net } = util.vatSplit(pk.monthly_price_cents, 2100);
+  const mine = get(`SELECT COUNT(*) n FROM reservations WHERE corporate_account_id=? AND status='confirmed' AND start_at >= ? AND start_at < ?`, id, util.localToUtc(next, 0), util.localToUtc(util.addDays(v.to, 1), 0)).n;
+  assert.ok(mine >= 16, 'about 4 h x 4-5 weeks');
+  // this company alone already brings the full package excl. VAT for that month (other test companies may add more)
+  assert.ok(v.totals.company.expected_net_cents >= net - mine, `${v.totals.company.expected_net_cents} >= ${net}`);
+  const before = v.totals.company.expected_net_cents;
+  await admin('PATCH', `/api/admin/corporate/accounts/${id}`, { status: 'cancelled' });
+  const after = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body.totals.company.expected_net_cents;
+  assert.ok(Math.abs(before - after - net) <= mine, `the company's share was ${before - after}, package excl. VAT ${net}`);
+  const ours = v.days.reduce((t, d) => t + d.company_expected_net_cents, 0);
+  assert.equal(ours, v.totals.company.expected_net_cents);
+  assert.equal(v.totals.company.net_cents, 0, 'nothing earned yet in a future month');
+  assert.equal(v.steps.length, 4);
+  // day and week views
+  assert.equal((await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.days.length, 7);
+  assert.equal((await admin('GET', `/api/admin/earnings?kind=day&date=${next}`)).body.days.length, 1);
+  // overview carries the month view; goals use the same figure
+  const o = (await admin('GET', '/api/admin/overview')).body;
+  assert.ok(o.earnings && o.earnings.kind === 'month');
+  const cur = o.goals.months[o.goals.months.length - 1];
+  assert.equal(cur.net_cents, o.earnings.totals.net_cents);
+});

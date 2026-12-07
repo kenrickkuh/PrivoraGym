@@ -165,3 +165,33 @@ button.hist-row:hover { background: #161616; }
 .plan-full .wc-free:not(.sel):hover { border-color: #2e2e2e; background: transparent; }
 .wc-deny { animation: wcDeny .4s; }
 @keyframes wcDeny { 0%,100% { transform: none; } 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+/* earnings panel */
+.eg-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 6px 0 18px; }
+.eg-tile { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; background: #121212; display: grid; gap: 6px; }
+.eg-tile .display { font-size: 34px; line-height: 1.1; }
+.eg-tile.total { border-color: rgba(197,164,90,.45); background: rgba(197,164,90,.06); }
+.eg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 7px; vertical-align: 0; }
+i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { background: #7F9CC0; }
+.lg.eg-exp { background: repeating-linear-gradient(135deg, rgba(127,156,192,.25) 0 3px, rgba(127,156,192,.55) 3px 6px); border: 1px solid #7F9CC0; }
+.eg-goalbox { border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px 40px; background: #111; margin-bottom: 14px; }
+.eg-track { position: relative; height: 12px; border-radius: 6px; background: #1f1f1f; margin: 0 4px; }
+.eg-fill, .eg-fill-exp { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; }
+.eg-fill { background: linear-gradient(90deg, #8f7638, #C5A45A); }
+.eg-fill-exp { background: repeating-linear-gradient(135deg, rgba(197,164,90,.18) 0 5px, rgba(197,164,90,.32) 5px 10px); }
+.eg-mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #555; transform: translateX(-1px); }
+.eg-mark.hit { background: #f3e2b6; }
+.eg-mark b, .eg-mark em { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 10.5px; font-weight: 400; font-style: normal; color: #9a9a9a; }
+.eg-mark b { top: 22px; } .eg-mark em { top: 36px; color: #6f6f6f; }
+.eg-mark:last-child b, .eg-mark:last-child em { left: auto; right: 0; transform: none; }
+.eg-mark.hit b { color: #f3e2b6; }
+.eg-chart { width: 100%; height: 190px; display: block; }
+.eg-chart rect.eg-priv { fill: #C5A45A; } .eg-chart rect.eg-comp { fill: #7F9CC0; }
+.eg-chart rect.eg-exp { fill: rgba(127,156,192,.28); stroke: #7F9CC0; stroke-width: 1; stroke-dasharray: 3 2; }
+.eg-chart g:hover rect.eg-priv, .eg-chart g:hover rect.eg-comp { filter: brightness(1.15); }
+.eg-ax { fill: #7a7a7a; font-size: 11px; } .eg-ax.eg-today { fill: #f3e2b6; }
+.eg-goal { stroke: rgba(243,226,182,.55); stroke-width: 1; stroke-dasharray: 5 4; }
+@media (max-width: 760px) { .eg-tiles { grid-template-columns: 1fr; } .eg-mark b, .eg-mark em { display: none; } .eg-goalbox { padding-bottom: 16px; } }
+.eg-mark.low b { top: 52px; } .eg-mark.low em { top: 66px; } .eg-mark.low::after { content: ""; position: absolute; left: 0; top: 20px; height: 30px; width: 1px; background: #333; }
+.eg-goalbox.has-low { padding-bottom: 70px; }
+@media (max-width: 760px) { .eg-goalbox.has-low { padding-bottom: 16px; } }
+@media (max-width: 760px) { .eg-chart .eg-ax { display: none; } .eg-mark.low::after { display: none; } .eg-chart { height: 150px; } }

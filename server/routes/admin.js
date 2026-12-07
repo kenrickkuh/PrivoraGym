@@ -121,14 +121,77 @@ function rate(value, steps, bad, unit) {
   for (const [k, key, label] of RATINGS) if (value >= level(k)) return { key, label };
   return { key: 'bad', label: 'Slecht' };
 }
+/**
+ * Earnings (opbrengst) for the dashboard, all EXCLUDING VAT:
+ * - private: bookings by customers (as revenueBetween: dated on the booking day, after refunds);
+ * - companies: every fixed company hour in the planning is worth its share of the package: monthly package price excl.
+ *   VAT ÷ the company's fixed hours in that calendar month. An hour counts on its day: hours that have started are
+ *   'behaald' (earned), later hours in the period are 'verwacht' (expected). Payment status is shown separately.
+ */
+function companyAccrual(from, to) {
+  const blocks = all(`SELECT r.start_at, r.end_at, r.corporate_account_id acc FROM reservations r
+    WHERE r.type='blocked' AND r.status='confirmed' AND r.corporate_account_id IS NOT NULL AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at`, from, to);
+  const vatBp = S.getSetting('pricing').vat_rate_bp;
+  const cache = new Map();
+  const share = (acc, ts) => {
+    const p = parts(ts); const key = `${acc}|${p.y}-${p.m}`;
+    if (!cache.has(key)) {
+      const ms = localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0);
+      const me = localToUtc(p.m === 12 ? `${p.y + 1}-01-01` : `${p.y}-${String(p.m + 1).padStart(2, '0')}-01`, 0);
+      const minutes = get(`SELECT COALESCE(SUM((end_at - start_at) / 60000), 0) n FROM reservations WHERE type='blocked' AND status='confirmed' AND corporate_account_id=? AND start_at >= ? AND start_at < ?`, acc, ms, me).n;
+      const price = get('SELECT p.monthly_price_cents c FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', acc)?.c || 0;
+      const { net, vat } = vatSplit(price, vatBp);
+      cache.set(key, { net, vat, minutes });
+    }
+    return cache.get(key);
+  };
+  return blocks.map((b) => {
+    const s = share(b.acc, b.start_at); const min = (b.end_at - b.start_at) / 60000;
+    const f = s.minutes ? min / s.minutes : 0;
+    return { ...b, minutes: min, net_cents: Math.round(s.net * f), vat_cents: Math.round(s.vat * f) };
+  });
+}
+function earnings(from, to, now = Date.now()) {
+  const rev = revenueBetween(from, Math.min(to, now + 1));
+  const priv = { gross_cents: rev.individual_cents, vat_cents: rev.individual_vat_cents, net_cents: rev.individual_cents - rev.individual_vat_cents, hours: rentedHours(from, Math.min(to, now + 1)) };
+  const acc = companyAccrual(from, to);
+  const sum = (xs, k) => xs.reduce((t, x) => t + x[k], 0);
+  const done = acc.filter((x) => x.start_at <= now); const exp = acc.filter((x) => x.start_at > now);
+  const company = { net_cents: sum(done, 'net_cents'), vat_cents: sum(done, 'vat_cents'), hours: sum(done, 'minutes') / 60,
+    expected_net_cents: sum(exp, 'net_cents'), expected_vat_cents: sum(exp, 'vat_cents'), expected_hours: sum(exp, 'minutes') / 60 };
+  company.gross_cents = company.net_cents + company.vat_cents;
+  return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents,
+    expected_net_cents: priv.net_cents + company.net_cents + company.expected_net_cents };
+}
+/** Day / week / month view: per-day earnings (private, companies earned, companies expected) and the goal for the period. */
+function earningsView(kind, date, now = Date.now()) {
+  const { g, steps, bad } = goalSteps();
+  let fromD; let toD; let label;
+  if (kind === 'day') { fromD = date; toD = addDays(date, 1); }
+  else if (kind === 'week') { fromD = weekStart(date); toD = addDays(fromD, 7); }
+  else { fromD = `${date.slice(0, 7)}-01`; const y = +date.slice(0, 4); const m = +date.slice(5, 7); toD = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`; }
+  const days = [];
+  for (let d = fromD; d < toD; d = addDays(d, 1)) {
+    const e = earnings(localToUtc(d, 0), localToUtc(addDays(d, 1), 0), now);
+    days.push({ date: d, private_net_cents: e.private.net_cents, company_net_cents: e.company.net_cents, company_expected_net_cents: e.company.expected_net_cents,
+      private_hours: e.private.hours, company_hours: e.company.hours + e.company.expected_hours, future: localToUtc(d, 0) > now });
+  }
+  const totals = earnings(localToUtc(fromD, 0), localToUtc(toD, 0), now);
+  const per = kind === 'month' ? 'month_cents' : 'week_cents';
+  const scale = kind === 'day' ? 1 / g.open_days_per_week : 1;
+  label = kind;
+  return { kind, from: fromD, to: addDays(toD, -1), label, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals,
+    steps: steps.map((x) => ({ key: x.key, label: x.label, sub: x.sub, cents: Math.round(x[per] * scale) })),
+    bad_cents: Math.round(bad[per] * scale) };
+}
 function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
   const { g, steps, exVat, bad } = goalSteps();
   const ws = weekStart(localDate(now));
   const weeks = Array.from({ length: weeksBack }, (_, i) => {
     const start = addDays(ws, (i - weeksBack + 1) * 7);
     const a = localToUtc(start, 0); const b = localToUtc(addDays(start, 7), 0);
-    const rev = revenueBetween(a, Math.min(b, now + 1));
-    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, gross_cents: rev.gross_cents, hours: rentedHours(a, b),
+    const rev = earnings(a, b, now);
+    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, expected_net_cents: rev.expected_net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rentedHours(a, b) + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.week_cents), rating: rate(rev.net_cents, steps, bad, 'week_cents') };
   });
   const p = parts(now);
@@ -138,8 +201,8 @@ function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
     const start = `${y}-${String(m).padStart(2, '0')}-01`;
     const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
     const a = localToUtc(start, 0); const b = localToUtc(next, 0);
-    const rev = revenueBetween(a, Math.min(b, now + 1));
-    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, gross_cents: rev.gross_cents, hours: rentedHours(a, b),
+    const rev = earnings(a, b, now);
+    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, expected_net_cents: rev.expected_net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rentedHours(a, b) + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.month_cents), rating: rate(rev.net_cents, steps, bad, 'month_cents') };
   });
   // only show periods since the business started (first booking or payment)
@@ -182,6 +245,7 @@ r.get('/overview', (req, res) => {
     month_revenue: revenueBetween(ms, now + 1),
     income: incomeOverview(now),
     company_payments: C.paymentControl(now),
+    earnings: earningsView('month', localDate(now), now),
     customers: get("SELECT COUNT(*) n FROM users WHERE role != 'admin'").n,
     new_customers_30d: get("SELECT COUNT(*) n FROM users WHERE role != 'admin' AND created_at > ?", now - 30 * 864e5).n,
     corporate_clients: get("SELECT COUNT(*) n FROM corporate_accounts WHERE status='active'").n,
@@ -280,6 +344,10 @@ const companiesWithHours = () => all(`SELECT a.id, a.name, p.hours_per_week, p.n
        FROM recurring_blocks b WHERE b.corporate_account_id=a.id AND b.active=1) planned_minutes_per_week
   FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.status != 'cancelled' ORDER BY a.name`);
 /** Week calendar: 7 days × slots with what occupies each slot. */
+r.get('/earnings', (req, res) => {
+  const kind = ['day', 'week', 'month'].includes(req.query.kind) ? req.query.kind : 'month';
+  res.json(earningsView(kind, isDateStr(req.query.date) ? req.query.date : localDate(Date.now())));
+});
 r.get('/week', (req, res) => {
   const start = weekStart(isDateStr(req.query.date) ? req.query.date : localDate(Date.now()));
   const now = Date.now();

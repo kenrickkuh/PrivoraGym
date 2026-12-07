@@ -62,6 +62,16 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Company door code:** every company has one unique door code (4–10 digits) that its employees share. The owner enters it when creating the company (empty = random) and can change it on the company page (*Code wijzigen*); the old code stops working at once. The code opens the door only during the company's fixed hours (from the early-entry minutes before the start until the grace minutes after the end) and only while the account is active. Employees see it in the app under Profile → Company. Door checks with a company code are logged in Toegangsbeheer as *bedrijfscode*. A company code can never be the same as a company's or an active personal code.
 - **Vaste blokkeringen:** weekly rules (e.g. every Tuesday and Thursday 12:00–14:00 for company X, optional start and end date). Occurrences are stored as blocked slots up to the booking horizon and rolled forward hourly. Slots that were already booked are skipped and listed. Releasing one occurrence keeps it free; stopping a rule frees all its future occurrences (bookings already made stay). The card *Vaste uren per bedrijf* compares the planned weekly hours with each company's package.
 
+## Earnings (admin overview)
+
+The overview opens with **Opbrengst · excl. btw** (Dag / Week / Maand, browse with the arrows):
+
+- **Privéboekingen**: bookings by customers, excl. VAT, dated on the booking day, after refunds.
+- **Bedrijven**: every fixed company hour in the planning is worth its share of the package: monthly price excl. VAT ÷ the company's fixed hours in that calendar month. An hour counts on its day: hours that have started are *behaald*, later hours in the period are *verwacht* (shown hatched), paid or not (payment status is under Betalingen bedrijven).
+- **Totaal behaald** and the expected total at the end of the period, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
+
+The week and month ratings of the goals panel use the same figure. The VAT overview below (based on payments) is for the VAT return.
+
 ## Company payments (admin overview)
 
 Companies pay in advance: the invoice for a period must be on the owner's account on the **last day of the month before** the month in which the period starts (period from 7 January → due 31 December). The very first invoice is due on the day it is made.

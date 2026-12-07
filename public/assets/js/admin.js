@@ -102,6 +102,60 @@ function drawGoalPeriod(G, kind, i) {
   document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'week' && +b.dataset.w === i));
   document.querySelectorAll('#monthList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'month' && +b.dataset.m === i));
 }
+/** Earnings excl. VAT: private bookings + fixed company hours (earned / expected), per day, week or month, against the goals. */
+const EG_KINDS = [['day', 'Dag'], ['week', 'Week'], ['month', 'Maand']];
+function egLabel(v) {
+  if (v.kind === 'day') return fmt.day(dateNoon(v.from));
+  if (v.kind === 'week') return `Week ${fmt.dom(dateNoon(v.from))} – ${fmt.dom(dateNoon(v.to))} ${MONTHS_NL[+v.to.slice(5, 7) - 1].slice(0, 3)}`;
+  const n = MONTHS_NL[+v.from.slice(5, 7) - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${v.from.slice(0, 4)}`;
+}
+function egChart(v) {
+  if (v.kind === 'day') return '';
+  const W = 1000; const H = 190; const padB = 22; const n = v.days.length; const bw = W / n;
+  const tot = (d) => d.private_net_cents + d.company_net_cents + d.company_expected_net_cents;
+  const dayGoal = v.steps.find((x) => x.key === 'target');
+  const perDay = dayGoal ? dayGoal.cents / (v.kind === 'month' ? Math.max(1, v.days.length) : 7) : 0;
+  const max = Math.max(1, perDay * 1.15, ...v.days.map(tot));
+  const y = (c) => (H - padB) * (1 - c / max);
+  const today = todayStr();
+  const bars = v.days.map((d, i) => {
+    const x = i * bw + bw * 0.18; const w = bw * 0.64;
+    let top = H - padB; const seg = (c, cls) => { if (!c) return ''; const h = (H - padB) - y(c); top -= h; return `<rect x="${x}" y="${top}" width="${w}" height="${Math.max(h - 1, 1)}" rx="2" class="${cls}"/>`; };
+    const parts = seg(d.private_net_cents, 'eg-priv') + seg(d.company_net_cents, 'eg-comp') + seg(d.company_expected_net_cents, 'eg-exp');
+    const tip = `${fmt.dayShort(dateNoon(d.date))}: privé ${eur(d.private_net_cents)} · bedrijven ${eur(d.company_net_cents + d.company_expected_net_cents)}${d.company_expected_net_cents ? ' (verwacht)' : ''} · totaal ${eur(tot(d))}`;
+    const lbl = v.kind === 'week' ? fmt.dayShort(dateNoon(d.date)).split(' ')[0] : (i % 2 === 0 || n <= 16 ? +d.date.slice(8) : '');
+    return `<g><title>${esc(tip)}</title><rect x="${i * bw}" y="0" width="${bw}" height="${H - padB}" fill="transparent"/>${parts}<text x="${i * bw + bw / 2}" y="${H - 6}" text-anchor="middle" class="eg-ax ${d.date === today ? 'eg-today' : ''}">${lbl}</text></g>`;
+  }).join('');
+  const goalLine = perDay ? `<line x1="0" x2="${W}" y1="${y(perDay)}" y2="${y(perDay)}" class="eg-goal"/><text x="${W - 4}" y="${y(perDay) - 5}" text-anchor="end" class="eg-ax">doel ${esc(dayGoal.label)} · ${eur(perDay, { round: true })}/dag</text>` : '';
+  return `<svg viewBox="0 0 ${W} ${H}" class="eg-chart" preserveAspectRatio="none" role="img" aria-label="Opbrengst per dag">${bars}${goalLine}</svg>`;
+}
+function drawEarnings(v) {
+  const el = $('#earn'); if (!el) return;
+  const T = v.totals; const P = T.private; const C = T.company;
+  const steps = v.steps; const top = Math.max(steps[steps.length - 1].cents, T.expected_net_cents) * 1.04;
+  const pc = (c) => `${Math.min(100, (c / top) * 100)}%`;
+  const reached = steps.filter((x) => T.net_cents >= x.cents); const next = steps.find((x) => T.net_cents < x.cents);
+  const expNext = steps.filter((x) => T.expected_net_cents >= x.cents).pop();
+  const shift = (d) => { const f = v.kind === 'day' ? addDays(v.from, d) : v.kind === 'week' ? addDays(v.from, 7 * d) : (() => { let y = +v.from.slice(0, 4); let m = +v.from.slice(5, 7) + d; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, '0')}-01`; })(); return f; };
+  const kindTxt = { day: 'vandaag', week: 'deze week', month: 'deze maand' }[v.kind];
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Opbrengst · excl. btw</span>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${EG_KINDS.map(([k, l]) => `<button data-ek="${k}" class="${k === v.kind ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${v.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
+    <div class="eg-tiles">
+      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privéboekingen</div><div class="display">${eur(P.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours)} u geboekt · btw ${eur(P.vat_cents)}</div></div>
+      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}${C.expected_hours ? `<br>+ ${eur(C.expected_net_cents, { round: true })} verwacht (${nlNum(C.expected_hours)} u nog gepland)` : ''}</div></div>
+      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal behaald</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${T.expected_net_cents > T.net_cents ? `verwacht einde ${v.kind === 'day' ? 'dag' : v.kind === 'week' ? 'week' : 'maand'}: <b style="font-weight:500;color:#f3e2b6">${eur(T.expected_net_cents, { round: true })}</b>` : 'btw apart: ' + eur(T.vat_cents)}</div></div>
+    </div>
+    <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
+      <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}${expNext && T.expected_net_cents > T.net_cents ? ` · met de geplande bedrijfsuren: ${esc(expNext.label)}` : ''}` : 'alle doelen behaald'}</span></div>
+      <div class="eg-track"><i class="eg-fill-exp" style="width:${pc(T.expected_net_cents)}"></i><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
+    ${egChart(v)}
+    <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (behaald)</span><span><i class="lg eg-exp"></i>Bedrijven (verwacht, staat in de planning)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
+    <p class="muted tiny" style="margin:10px 0 0">Een vast bedrijfsuur is het pakket excl. btw gedeeld door de vaste uren van die maand, en telt op de dag dat het in de planning staat, betaald of niet (zie Betalingen bedrijven). Privéboekingen tellen op de boekingsdag, na terugbetalingen.</p>`;
+  const load2 = async (kind, date) => { try { drawEarnings(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
+  el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, v.kind === 'day' && b.dataset.ek !== 'day' ? v.from : (v.current ? todayStr() : v.from)));
+  el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));
+}
 /** Income & VAT: individual vs company income, each incl. VAT = VAT to pay + income excl. VAT. */
 const INC_KINDS = [['weeks', 'Week'], ['months', 'Maand'], ['quarters', 'Kwartaal'], ['years', 'Jaar']];
 const MONTHS_NL = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
@@ -115,7 +169,7 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   const el = $('#income'); if (!el) return;
   const list = I[kind]; const x = list[i];
   const row = (name, sub, v, cls = '') => `<tr class="${cls}"><td>${name}${sub ? `<div class="muted tiny">${sub}</div>` : ''}</td><td class="r num">${eur(v.gross_cents)}</td><td class="r num">${eur(v.vat_cents)}</td><td class="r num gold">${eur(v.net_cents)}</td></tr>`;
-  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Inkomsten &amp; btw</span>
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Btw-overzicht · op basis van betalingen</span>
       <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${INC_KINDS.map(([k, l]) => `<button data-ik="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <button class="icon-btn" data-step="-1" ${i ? '' : 'disabled'} aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:150px;text-align:center"><span>${incLabel(kind, x)}</span>${x.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-step="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="grid grid-3" style="gap:12px;margin:6px 0 16px">
@@ -224,8 +278,9 @@ async function overview() {
   if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
-    <div class="card" id="income" style="margin-bottom:16px"></div>
+    <div class="card" id="earn" style="margin-bottom:16px"></div>
     ${paymentsPanel(o.company_payments)}
+    <div class="card" id="income" style="margin-bottom:16px"></div>
     ${goalsPanel(o.goals)}
     <div class="grid grid-4">
       ${stat('Revenue this month', eur(m.gross_cents, { round: true }), `${eur(m.net_cents)} excl. VAT · ${eur(m.vat_cents)} VAT`)}
@@ -255,6 +310,7 @@ async function overview() {
         <div class="kv"><span>Open wallet balances (prepaid)</span><span>${eur(o.wallet.outstanding_cents)}</span></div>
         <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
     </div>`;
+  drawEarnings(o.earnings);
   drawIncome(o.income);
   const allInv = [...o.company_payments.overdue, ...o.company_payments.upcoming];
   view.querySelectorAll('#payPanel [data-paid]').forEach((b) => b.onclick = () => markPaid(allInv.find((i) => i.id === +b.dataset.paid), overview));
@@ -399,32 +455,29 @@ async function blocksPage() {
   const r = await api('GET', '/api/admin/recurring-blocks');
   const days = Object.keys(WD);
   view.innerHTML = `<div class="grid" style="grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;align-items:start" id="blkGrid">
-    <div><div class="card"><div class="card-head"><span class="panel-title">Actieve vaste blokkeringen</span></div>
-      ${r.rules.length ? `<div class="list">${r.rules.map((x) => `<div class="list-row"><div class="display" style="font-size:22px;width:120px">${x.start_time}–${x.end_time}</div>
-        <div class="grow"><div class="small" style="text-transform:capitalize">elke ${WD[x.weekday]}</div>
-          <div class="muted tiny">${x.company ? `Vaste sessie ${esc(x.company)}` : 'Geblokkeerd voor iedereen'}${x.note ? ` · ${esc(x.note)}` : ''} · vanaf ${fmt.date(dateNoon(x.valid_from))}${x.company ? ' · tot opzegging' : x.valid_until ? ` tot ${fmt.date(dateNoon(x.valid_until))}` : ''} · ${x.upcoming} komende</div></div>
-        <span class="badge ${x.company ? 'badge-gold' : ''}">${x.company ? 'Bedrijf' : 'Geblokkeerd'}</span>${x.company ? `<a class="btn btn-text small" href="#/corporate/${x.corporate_account_id}/plan">Wijzigen</a>` : `<button class="btn btn-text small" data-del="${x.id}">Stoppen</button>`}</div>`).join('')}</div>` : '<div class="muted small">Nog geen vaste blokkeringen.</div>'}
+    <div>
+    ${r.companies.length ? `<div class="card"><div class="card-head"><span class="panel-title">Vaste uren per bedrijf</span></div><p class="muted tiny" style="margin:0 0 6px">Kies per bedrijf de vaste uren in een weekrooster (maximaal het pakket). Ze staan vast tot het bedrijf opzegt.</p>
+      <div class="list">${r.companies.map((c) => { const pl = c.planned_minutes_per_week / 60; const ok = pl >= c.hours_per_week; return `<div class="list-row"><div class="grow"><div>${esc(c.name)}</div><div class="muted tiny">${esc(c.package_name)} · ${c.hours_per_week} u per week in het pakket${r.rules.filter((x) => x.corporate_account_id === c.id).length ? ` · ${r.rules.filter((x) => x.corporate_account_id === c.id).map((x) => `${WD[x.weekday].slice(0, 2)} ${x.start_time}–${x.end_time}`).join(', ')}` : ''}</div></div><span class="${ok ? 'gold' : ''}">${nlNum(pl)} u / ${c.hours_per_week} u gepland</span>${ok ? '' : ' <span class="badge badge-gold">nog in te plannen</span>'}<a class="btn ${ok ? 'btn-text' : 'btn-gold'} btn-sm" href="#/corporate/${c.id}/plan">${ok ? 'Wijzigen' : 'Inplannen'}</a></div>`; }).join('')}</div></div>` : ''}
     </div>
-    ${r.companies.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Vaste uren per bedrijf</span></div>
-      <div class="list">${r.companies.map((c) => { const pl = c.planned_minutes_per_week / 60; const ok = pl >= c.hours_per_week; return `<div class="list-row"><div class="grow"><div>${esc(c.name)}</div><div class="muted tiny">${esc(c.package_name)} · ${c.hours_per_week} u per week in het pakket</div></div><span class="${ok ? 'gold' : ''}">${nlNum(pl)} u / ${c.hours_per_week} u gepland</span>${ok ? '' : ' <span class="badge badge-gold">nog in te plannen</span>'}<a class="btn ${ok ? 'btn-text' : 'btn-gold'} btn-sm" href="#/corporate/${c.id}/plan">${ok ? 'Wijzigen' : 'Inplannen'}</a></div>`; }).join('')}</div></div>` : ''}
-    </div>
-    <form class="card stack" style="--gap:12px" id="rf"><span class="panel-title">Nieuwe vaste blokkering</span>
+    <div><form class="card stack" style="--gap:12px" id="rf"><span class="panel-title">Elke week blokkeren voor iedereen</span>
+      <p class="muted tiny" style="margin:0">Voor vaste momenten waarop niemand kan boeken, bv. schoonmaak of onderhoud. Uren voor een bedrijf plan je via <b>Inplannen</b> links.</p>
       <div class="field"><span>Elke</span><div class="day-picks">${days.map((d) => `<label><input type="checkbox" name="wd" value="${d}"><span>${WD[d].slice(0, 2)}</span></label>`).join('')}</div></div>
       <div class="grid grid-2"><label class="field"><span>Van</span><input class="input" type="time" name="start_time" value="12:00" step="900" required></label>
         <label class="field"><span>Tot</span><input class="input" type="time" name="end_time" value="13:00" step="900" required></label></div>
-      ${companySelect(r.companies)}
       <div class="grid grid-2"><label class="field"><span>Vanaf</span><input class="input" type="date" name="valid_from" value="${todayStr()}"></label>
-        <label class="field"><span>Tot en met (optioneel, niet voor bedrijven)</span><input class="input" type="date" name="valid_until"></label></div>
-      <label class="field"><span>Notitie (optioneel)</span><input class="input" name="note" placeholder="bv. teamtraining, onderhoud"></label>
+        <label class="field"><span>Tot en met (optioneel)</span><input class="input" type="date" name="valid_until"></label></div>
+      <label class="field"><span>Notitie (optioneel)</span><input class="input" name="note" placeholder="bv. schoonmaak, onderhoud"></label>
       <button class="btn btn-gold">Vaste blokkering opslaan</button>
-      <p class="muted tiny" style="margin:0">Wordt elke week automatisch in de planning gezet, zo ver als klanten kunnen boeken. Uren die al geboekt zijn worden niet aangeraakt en gemeld. Eén keer vrijgeven kan in de dagplanning. Vaste uren van een bedrijf hebben geen einddatum: ze blijven staan tot het bedrijf opzegt.</p></form></div>`;
+      <p class="muted tiny" style="margin:0">Wordt elke week automatisch in de planning gezet, zo ver als klanten kunnen boeken. Uren die al geboekt zijn worden niet aangeraakt en gemeld. Eén keer vrijgeven kan in de kalender.</p></form>
+    ${r.rules.some((x) => !x.corporate_account_id) ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Geblokkeerd voor iedereen</span></div><div class="list">${r.rules.filter((x) => !x.corporate_account_id).map((x) => `<div class="list-row"><span class="grow" style="text-transform:capitalize">elke ${WD[x.weekday]}${x.note ? ` <span class="muted small" style="text-transform:none">· ${esc(x.note)}</span>` : ''}</span><span class="num">${x.start_time}–${x.end_time}</span><button class="btn btn-text small" data-del="${x.id}">Stoppen</button></div>`).join('')}</div></div>` : ''}
+    </div></div>`;
   $('#rf').onsubmit = (e) => {
     e.preventDefault();
     const f = e.target; const d = formData(f);
     const weekdays = [...f.querySelectorAll('[name=wd]:checked')].map((x) => x.value);
     busy(e.submitter, async () => {
       try {
-        const res = await api('POST', '/api/admin/recurring-blocks', { weekdays, start_time: d.start_time, end_time: d.end_time, corporate_account_id: d.corporate_account_id || null, valid_from: d.valid_from, valid_until: d.valid_until || null, note: d.note });
+        const res = await api('POST', '/api/admin/recurring-blocks', { weekdays, start_time: d.start_time, end_time: d.end_time, corporate_account_id: null, valid_from: d.valid_from, valid_until: d.valid_until || null, note: d.note });
         if (res.conflicts.length) {
           sheet(`<h3 class="h3" style="font-size:24px;margin:0 0 8px">Opgeslagen — ${res.conflicts.length} uur al geboekt</h3><p class="muted small">${res.created} tijdslot(s) geblokkeerd. Deze uren waren al geboekt en zijn niet geblokkeerd:</p>
             <div class="list">${res.conflicts.map((c) => `<a class="list-row" href="#/calendar?date=${c.date}" data-close><span class="grow" style="text-transform:capitalize">${fmt.day(dateNoon(c.date))}</span><span>${c.time}</span></a>`).join('')}</div>
