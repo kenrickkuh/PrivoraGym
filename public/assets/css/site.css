@@ -14,7 +14,8 @@
 
 .hero { position: relative; min-height: 100svh; display: flex; align-items: flex-end; padding: 140px 0 90px; overflow: hidden; }
 .hero-media { position: absolute; inset: 0; background: radial-gradient(ellipse 70% 60% at 78% 30%, rgba(197,164,90,.16), transparent 60%), radial-gradient(ellipse 50% 50% at 10% 90%, rgba(216,189,131,.07), transparent 60%), linear-gradient(160deg, #111 0%, #080808 60%); }
-.hero-media::after { position: absolute; right: -6vw; top: 50%; transform: translateY(-50%); font-family: var(--display); font-size: min(70vw, 900px); line-height: 1; color: transparent; -webkit-text-stroke: 1px rgba(197,164,90,.12); content: "P"; }
+.hero-media::after { position: absolute; right: -4vw; top: 50%; transform: translateY(-50%); width: min(52vw, 640px); aspect-ratio: 382 / 424; background: url(/assets/img/logo-mark.webp) center / contain no-repeat; opacity: .16; content: ""; }
+@media (max-width: 720px) { .hero-media::after { width: 90vw; right: -30vw; opacity: .1; } }
 @keyframes heroZoom { from { transform: scale(1.14); } to { transform: scale(1.04); } }
 .hero-shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(8, 8, 8, .55) 0%, rgba(8, 8, 8, .15) 35%, rgba(8, 8, 8, .85) 78%, #080808 100%), radial-gradient(80% 60% at 85% 20%, rgba(197, 164, 90, .18), transparent 60%); }
 .hero-inner { position: relative; }
@@ -38,7 +39,6 @@
 .about-points { margin-top: 30px; display: grid; gap: 12px; font-size: 14px; color: #cfcfcf; }
 @media (max-width: 860px) { .about { grid-template-columns: 1fr; gap: 30px; } }
 
-@media (max-width: 720px) { 
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--border); }
 .step { padding: 34px 30px 10px 0; border-right: 1px solid var(--border); margin-right: 30px; }
 .step:last-child { border-right: 0; }
@@ -48,14 +48,17 @@
 @media (max-width: 520px) { .steps { grid-template-columns: 1fr; } .step { border-right: 0; border-bottom: 1px solid var(--border); margin-right: 0; padding-bottom: 26px; } }
 
 .train-card { padding: 34px; display: flex; flex-direction: column; gap: 18px; min-height: 520px; }
-.train-card .btn { align-self: flex-start; margin-top: auto; }
+.train-card .btn { align-self: flex-start; }
+.train-card .split { margin-top: auto; }
 .train-price { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .train-price .display { font-size: 60px; color: var(--gold-2); }
 .split { border: 1px solid var(--border); border-radius: 14px; padding: 18px; background: var(--bg-2); }
 .split-controls { display: flex; gap: 8px; margin-bottom: 16px; }
 .split-controls button { flex: 1; height: 44px; border-radius: 10px; border: 1px solid var(--border); background: transparent; cursor: pointer; transition: .3s var(--ease); color: var(--muted); }
 .split-controls button[aria-checked="true"] { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
-.split-result { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.split-result { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-height: 56px; }
+.split-facts { display: flex; gap: 8px; margin-bottom: 16px; }
+.split-facts span { flex: 1; height: 44px; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(197,164,90,.35); color: var(--gold-2); font-size: 13px; background: var(--gold-soft); white-space: nowrap; }
 .split-result .display { font-size: 46px; color: var(--gold-2); transition: opacity .2s; }
 
 .price-hero { display: grid; grid-template-columns: 1.1fr 1.4fr auto; gap: 40px; align-items: center; padding: 40px; }
@@ -111,3 +114,6 @@
 .footer-links { display: grid; grid-template-columns: repeat(3, auto); gap: 12px 40px; font-size: 14px; color: #bdbdbd; }
 .footer-links a:hover { color: var(--gold-2); }
 .footer-bottom { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-top: 50px; padding-top: 24px; border-top: 1px solid #1a1a1a; }
+
+.footer-logo { width: 230px; height: auto; display: block; margin-left: -18px; }
+@media (max-width: 560px) { .nav .brand-logo .word { display: none; } .train-card { padding: 24px; } .split { padding: 14px; } .split-facts span { font-size: 12px; } }

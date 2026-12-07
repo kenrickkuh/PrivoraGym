@@ -40,7 +40,7 @@ function renderTabs(path) {
 function chrome({ title = '', back = null, tabs = true, right = '' } = {}) {
   document.body.classList.toggle('no-tabs', !tabs);
   topbar.innerHTML = `
-    <div class="row">${back ? `<a class="icon-btn" href="#${back}" aria-label="Back">${icon('back', 18)}</a>` : `<a href="/" class="wordmark" style="font-size:12px">PRIV<b>O</b>RA</a>`}</div>
+    <div class="row">${back ? `<a class="icon-btn" href="#${back}" aria-label="Back">${icon('back', 18)}</a>` : `<a href="/" class="brand-logo" aria-label="PRIVORA"><img src="/assets/img/logo-mark.webp" class="mark" style="height:26px" alt=""><img src="/assets/img/logo-word.webp" class="word" style="height:11px" alt="PRIVORA"></a>`}</div>
     ${title ? `<div class="title">${esc(title)}</div>` : ''}
     <div class="row">${right || (state.me ? `<a href="#/profile" class="avatar" style="width:36px;height:36px;font-size:12px">${avatarInner(state.me)}</a>` : `<a href="#/login" class="btn btn-text small">Log in</a>`)}</div>`;
   view.classList.remove('auth-view');
@@ -99,6 +99,7 @@ function nextAfterLogin(q) { return q.next && q.next.startsWith('/') && !q.next.
 function loginPage(_, q) {
   if (state.me) return go(nextAfterLogin(q));
   authShell(`
+    <img src="/assets/img/logo-mark.webp" class="auth-mark" alt="">
     <div class="eyebrow">Members</div>
     <h1 class="display" style="font-size:52px;margin:14px 0 8px">Welcome back.</h1>
     <p class="muted" style="margin:0 0 28px">Log in to book your private session.</p>
@@ -552,7 +553,7 @@ const payPage = requireLogin(async ({ ref }) => {
   view.innerHTML = `<div class="checkout stack fade-in" style="--gap:16px">
     ${isTest ? `<div class="notice notice-test">${icon('info', 18)}<div><b>TEST MODE — no real money is charged.</b><br>Stripe is not connected yet. This sandbox lets you try the full flow with test credit; once Stripe keys are configured, this screen is replaced by secure Stripe Checkout.</div></div>` : ''}
     <div class="card">
-      <div class="row between"><div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>${isTest ? '<span class="badge badge-test">Test payment</span>' : '<span class="badge">Stripe</span>'}</div>
+      <div class="row between"><img src="/assets/img/logo-word.webp" class="logo-sm" alt="PRIVORA">${isTest ? '<span class="badge badge-test">Test payment</span>' : '<span class="badge">Stripe</span>'}</div>
       <div class="display" style="font-size:54px;margin:20px 0 4px">${eur(p.amount_cents)}</div>
       <div class="muted small">${esc(p.description)}</div><hr class="hr">
       ${isTopup ? `<div class="kv"><span>Current wallet balance</span><span>${eur(r.wallet_balance_cents)}</span></div>
@@ -676,7 +677,7 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
 
     ${lockedPass ? `<div class="section-title"><h2>Access pass</h2></div>
       <div class="pass pass-locked">
-        <div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>
+        <img src="/assets/img/logo-word.webp" class="logo-sm" alt="PRIVORA">
         <div class="lock-ring">${icon('lock', 34, 1.2)}</div>
         <div class="h4">Your QR code and PIN appear ${Math.round((b.start_at - a.reveal_at) / 60000)} minutes before your session.</div>
         <div class="muted small" style="margin-top:8px">Available from <span>${fmt.dayShort(a.reveal_at)} · ${fmt.time(a.reveal_at)}</span></div>
@@ -684,7 +685,7 @@ const bookingDetailPage = requireLogin(async ({ id }) => {
       </div>` : ''}
     ${showPass ? `<div class="section-title"><h2>Access pass</h2></div>
       <div class="pass">
-        <div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>
+        <img src="/assets/img/logo-word.webp" class="logo-sm" alt="PRIVORA">
         <div class="pass-qr ${a.state !== 'active' ? '' : ''}"><img src="${esc(a.qr_url)}" alt="Access QR code"></div>
         <div class="muted tiny eyebrow" style="color:var(--muted)">Door PIN</div><div class="pin">${pin}</div>
         <div class="pass-state ${a.state}" style="margin-top:12px"><i class="dot"></i>${esc(stateLabel)}</div>
@@ -815,7 +816,7 @@ const walletPage = requireLogin(async () => {
   const s = w.settings;
   const room = s.max_balance_cents - w.balance_cents;
   view.innerHTML = `<div class="fade-in">
-    <div class="card card-gold wallet-hero"><div class="row between"><div class="wordmark" style="font-size:11px">PRIV<b>O</b>RA</div>${w.provider === 'test' ? '<span class="badge badge-test">Test mode</span>' : ''}</div>
+    <div class="card card-gold wallet-hero"><div class="row between"><img src="/assets/img/logo-word.webp" class="logo-sm" alt="PRIVORA">${w.provider === 'test' ? '<span class="badge badge-test">Test mode</span>' : ''}</div>
       <div class="tiny muted eyebrow" style="margin-top:26px;color:var(--muted)">Balance</div>
       <div class="display" style="font-size:58px;line-height:1">${eur(w.balance_cents)}</div>
       <div class="muted small" style="margin-top:8px">${w.balance_cents ? `Enough for ${Math.floor(w.balance_cents / (state.cfg?.slot_price_cents || 4000))} private session(s) at ${eur(state.cfg?.slot_price_cents || 4000)}` : 'Top up once, then book instantly.'}</div></div>

@@ -1,7 +1,7 @@
 /* PRIVORA customer app */
 .app { min-height: 100svh; }
 .splash { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 300; transition: opacity .6s var(--ease); }
-.splash .wordmark { font-size: 18px; animation: fadeUp 1s var(--ease); }
+.splash-logo { width: min(240px, 60vw); height: auto; animation: fadeUp 1s var(--ease); }
 .splash.gone { opacity: 0; pointer-events: none; }
 
 .topbar { position: sticky; top: 0; z-index: 30; padding: calc(14px + var(--safe-t)) 20px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: rgba(8, 8, 8, .86); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid transparent; transition: border-color .3s; min-height: 64px; }
@@ -161,3 +161,5 @@
 .pass-locked { text-align: center; }
 .pass-locked .lock-ring { width: 86px; height: 86px; border-radius: 50%; border: 1px solid rgba(197, 164, 90, .45); display: grid; place-items: center; color: var(--gold); margin: 22px auto 18px; background: var(--gold-soft); }
 .countdown-big { font-family: var(--display); font-size: 40px; font-weight: 300; color: var(--gold-2); margin-top: 14px; font-variant-numeric: tabular-nums; }
+
+.auth-mark { display: block; width: 64px; height: auto; margin: 0 0 22px -8px; }

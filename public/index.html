@@ -12,7 +12,7 @@
   <meta property="og:type" content="website">
   <meta name="theme-color" content="#080808">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/favicon-64.png" type="image/png" sizes="64x64">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="PRIVORA">
@@ -26,7 +26,7 @@
 <body class="site">
   <header class="nav" id="nav">
     <div class="container row between">
-      <a href="/" class="wordmark" aria-label="PRIVORA home">PRIV<b>O</b>RA</a>
+      <a href="/" class="brand-logo" aria-label="PRIVORA home"><img src="/assets/img/logo-mark.webp" class="mark" style="height:34px" alt=""><img src="/assets/img/logo-word.webp" class="word" style="height:15px" alt="PRIVORA"></a>
       <nav class="nav-links" aria-label="Main">
         <a href="#about">About</a><a href="#how">How it works</a><a href="#training">Training</a><a href="#pricing">Pricing</a><a href="#corporate">Corporate</a><a href="#faq">FAQ</a><a href="#contact">Contact</a>
       </nav>
@@ -113,7 +113,10 @@
             <div class="row between"><span class="badge badge-gold">Private training</span><span class="monogram">P</span></div>
             <h3 class="h3" style="margin-top:28px">The entire gym.<br>Only you.</h3>
             <p class="muted">Reserve the full facility for your hour. Nobody else can join — the slot disappears from the calendar the moment you book.</p>
-            <div class="train-price"><span class="display" data-slot-price>€40</span><span class="muted">per session · you pay the full price</span></div>
+            <div class="split">
+              <div class="split-facts"><span>Full gym</span><span>Only you</span><span>No sharing</span></div>
+              <div class="split-result"><span class="display" data-slot-price>€40</span><span class="muted">per session · you pay the full price</span></div>
+            </div>
             <a href="/app/#/book" class="btn btn-gold">Book private</a>
           </article>
           <article class="card train-card reveal">
@@ -183,7 +186,7 @@
         </div>
         <div class="phone reveal" aria-hidden="true">
           <div class="phone-screen">
-            <div class="ph-top"><span class="wordmark" style="font-size:10px">PRIVORA</span></div>
+            <div class="ph-top"><img src="/assets/img/logo-word.webp" alt="PRIVORA" style="height:9px"></div>
             <div class="ph-eyebrow">Good evening</div>
             <div class="ph-title display">Your next session</div>
             <div class="ph-card">
@@ -236,7 +239,7 @@
   <footer class="footer">
     <div class="container">
       <div class="footer-top">
-        <div><div class="wordmark">PRIV<b>O</b>RA</div><p class="muted small" style="margin-top:14px;letter-spacing:.2em">YOUR SPACE. YOUR SESSION. YOUR PERFORMANCE.</p></div>
+        <div><img src="/assets/img/logo-full.webp" class="footer-logo" alt="PRIVORA — Train. Perform. Recover."></div>
         <div class="footer-links">
           <a href="/app/#/book">Book</a><a href="/app/#/login">Log in</a><a href="/app/#/register">Create account</a><a href="#pricing">Pricing</a><a href="#corporate">Corporate</a><a href="#faq">FAQ</a>
         </div>

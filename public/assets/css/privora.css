@@ -50,6 +50,9 @@ h1, h2, h3, h4 { margin: 0; font-weight: 400; }
 .num { font-variant-numeric: tabular-nums; }
 .italic { font-style: italic; }
 .wordmark { font-family: var(--sans); letter-spacing: .42em; font-weight: 600; font-size: 14px; color: var(--text); }
+.brand-logo { display: inline-flex; align-items: center; gap: 10px; line-height: 0; }
+.brand-logo img { display: block; width: auto; }
+.logo-sm { display: block; height: 11px; width: auto; }
 .wordmark b { color: var(--gold); font-weight: 600; }
 
 /* ---------- layout ---------- */

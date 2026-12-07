@@ -11,7 +11,7 @@ const NAV = [
   ['System', [['/access', 'key', 'Access control'], ['/notifications', 'mail', 'Notifications'], ['/messages', 'bell', 'Messages'], ['/settings', 'settings', 'Settings']]],
 ];
 function renderSide(path) {
-  side.innerHTML = `<div class="brand"><a href="#/" class="wordmark">PRIV<b>O</b>RA</a><div class="tiny">ADMINISTRATION</div></div>
+  side.innerHTML = `<div class="brand"><a href="#/" class="brand-logo" aria-label="PRIVORA"><img src="/assets/img/logo-mark.webp" class="mark" style="height:28px" alt=""><img src="/assets/img/logo-word.webp" class="word" style="height:12px" alt="PRIVORA"></a><div class="tiny">ADMINISTRATION</div></div>
     ${NAV.map(([g, items]) => `<div class="nav-group">${g}</div>${items.map(([p, ic, l]) => `<a class="nav-item ${(p === '/' ? path === '/' : path.startsWith(p)) ? 'active' : ''}" href="#${p}">${icon(ic, 18)}${l}</a>`).join('')}`).join('')}
     <div class="side-foot"><a class="nav-item" href="/app/">${icon('phone', 18)}Customer app</a><a class="nav-item" href="/" target="_blank">${icon('home', 18)}Website</a>
     <button class="nav-item" id="logout" style="width:100%;background:none;border:0;cursor:pointer">${icon('logout', 18)}Log out</button></div>`;
@@ -59,7 +59,7 @@ function barChart(el, data, { fmtV = (v) => eur(v, { round: true }), label = (d)
 // ------------------------------------------------------------------ login
 function loginScreen() {
   side.innerHTML = ''; side.style.display = 'none'; head.innerHTML = '';
-  view.innerHTML = `<div style="max-width:400px;margin:12vh auto 0" class="fade-in"><div class="wordmark">PRIV<b>O</b>RA</div><div class="eyebrow" style="margin-top:30px">Administration</div>
+  view.innerHTML = `<div style="max-width:400px;margin:12vh auto 0" class="fade-in"><img src="/assets/img/logo-full.webp" alt="PRIVORA" style="width:220px;display:block"><div class="eyebrow" style="margin-top:30px">Administration</div>
     <h1 class="display" style="font-size:46px;margin:12px 0 26px">Secure access.</h1>
     <form id="f" class="stack" style="--gap:14px"><label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="username"></label>
     <label class="field"><span>Password</span><input class="input" name="password" type="password" required autocomplete="current-password"></label><div class="form-error" id="err"></div>

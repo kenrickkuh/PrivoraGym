@@ -64,10 +64,10 @@ ctr.onclick = (e) => {
   ctr.querySelectorAll('button').forEach((x) => x.setAttribute('aria-checked', x === b));
   const n = +b.dataset.n;
   const el = $('#splitPrice'); el.style.opacity = 0;
-  setTimeout(() => { el.textContent = eur(Math.floor(price / n)); el.style.opacity = 1; }, 150);
+  setTimeout(() => { el.textContent = eur(Math.floor(price / n), { round: true }); el.style.opacity = 1; }, 150);
   $('#splitLabel').textContent = `per person with ${n} participant${n > 1 ? 's' : ''}`;
 };
-$('#splitPrice').textContent = eur(Math.floor(price / 2));
+$('#splitPrice').textContent = eur(Math.floor(price / 2), { round: true });
 
 // FAQ
 const faqs = [

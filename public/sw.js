@@ -1,9 +1,9 @@
 /* PRIVORA service worker — app-shell caching. API calls are never cached (bookings & payments must be live). */
-const VERSION = 'privora-v3';
+const VERSION = 'privora-v4';
 const SHELL = [
   '/app/', '/offline.html', '/manifest.webmanifest',
   '/assets/css/privora.css', '/assets/css/app.css', '/assets/js/core.js', '/assets/js/i18n.js', '/assets/js/i18n-nl.js', '/assets/js/app.js',
-  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.svg',
+  '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon-64.png', '/assets/img/logo-mark.webp', '/assets/img/logo-word.webp', '/assets/img/logo-full.webp',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
