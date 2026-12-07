@@ -1,0 +1,494 @@
+'use strict';
+const express = require('express');
+const { get, all, run, insert, tx, audit } = require('../db');
+const config = require('../config');
+const A = require('../lib/auth');
+const B = require('../lib/booking');
+const P = require('../lib/payments');
+const D = require('../lib/discounts');
+const C = require('../lib/corporate');
+const AC = require('../lib/access');
+const S = require('../lib/settings');
+const { fail, localDate, localTime, localMinutes, addDays, weekStart, isDateStr, localToUtc, vatSplit, parts } = require('../lib/util');
+const { notify, notifyLater, emailMode } = require('../lib/notify');
+const { inviteEmployee, removeEmployee } = require('./customer');
+
+const r = express.Router();
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const clean = (s, max = 200) => String(s ?? '').trim().slice(0, max);
+r.use(A.requirePerm('admin.access'));
+
+// ---------------------------------------------------------------- overview
+function revenueBetween(from, to) {
+  const pay = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
+    FROM payments WHERE kind='booking' AND status IN ('succeeded','refunded','partially_refunded') AND paid_at >= ? AND paid_at < ?`, from, to);
+  const corp = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
+    FROM corporate_invoices WHERE status='paid' AND paid_at >= ? AND paid_at < ?`, from, to);
+  const ref = get(`SELECT COALESCE(SUM(amount_cents),0) gross, COALESCE(SUM(vat_cents),0) vat, COALESCE(SUM(net_cents),0) net
+    FROM refunds WHERE status IN ('succeeded','pending') AND created_at >= ? AND created_at < ?`, from, to);
+  const gross = pay.gross + corp.gross - ref.gross;
+  const vat = pay.vat + corp.vat - ref.vat;
+  return {
+    gross_cents: gross, vat_cents: vat, net_cents: gross - vat,
+    individual_cents: pay.gross - ref.gross, corporate_cents: corp.gross, refunds_cents: ref.gross, payments_gross_cents: pay.gross,
+  };
+}
+function monthStart(ts) { const p = parts(ts); return localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0); }
+
+r.get('/overview', (req, res) => {
+  const now = Date.now();
+  const today = localDate(now);
+  const t0 = localToUtc(today, 0); const t1 = localToUtc(addDays(today, 1), 0);
+  const ms = monthStart(now);
+  // Occupancy: confirmed bookable slots over the last 30 days
+  let slotsTotal = 0; let slotsBooked = 0;
+  const hourCounts = {};
+  for (let i = -30; i < 0; i++) {
+    const d = addDays(today, i);
+    const slots = B.daySlots(d);
+    slotsTotal += slots.length;
+  }
+  const from30 = localToUtc(addDays(today, -30), 0);
+  const booked = all("SELECT start_at FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at >= ? AND start_at < ?", from30, t0);
+  slotsBooked = booked.length;
+  for (const b of all("SELECT start_at FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at >= ?", now - 90 * 864e5)) {
+    const h = localTime(b.start_at).slice(0, 2);
+    hourCounts[h] = (hourCounts[h] || 0) + 1;
+  }
+  let next7Total = 0;
+  for (let i = 0; i < 7; i++) next7Total += B.daySlots(addDays(today, i)).length;
+  const next7Booked = get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at >= ? AND start_at < ?", t0, localToUtc(addDays(today, 7), 0)).n;
+  res.json({
+    total_bookings: get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked'").n,
+    todays_bookings: all(`SELECT r.id, r.reference, r.type, r.start_at, r.end_at, r.capacity,
+      (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status='confirmed') participants,
+      (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id AND p.is_host=1 AND p.status='confirmed' LIMIT 1) host
+      FROM reservations r WHERE r.status='confirmed' AND r.type != 'blocked' AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at`, t0, t1),
+    upcoming_count: get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at > ?", now).n,
+    month_revenue: revenueBetween(ms, now + 1),
+    customers: get("SELECT COUNT(*) n FROM users WHERE role != 'admin'").n,
+    new_customers_30d: get("SELECT COUNT(*) n FROM users WHERE role != 'admin' AND created_at > ?", now - 30 * 864e5).n,
+    corporate_clients: get("SELECT COUNT(*) n FROM corporate_accounts WHERE status='active'").n,
+    occupancy_30d: slotsTotal ? slotsBooked / slotsTotal : 0,
+    occupancy_next7: next7Total ? next7Booked / next7Total : 0,
+    popular_hours: Object.entries(hourCounts).map(([h, n]) => ({ hour: h, count: n })).sort((a, b) => a.hour.localeCompare(b.hour)),
+    revenue_14d: Array.from({ length: 14 }, (_, i) => {
+      const d = addDays(today, i - 13);
+      return { date: d, ...revenueBetween(localToUtc(d, 0), localToUtc(addDays(d, 1), 0)) };
+    }),
+    payments: { provider: P.provider(), mode: config.paymentMode },
+    email: emailMode(),
+    access: AC.providerStatus(),
+    pending_refunds: get("SELECT COUNT(*) n FROM refunds WHERE status IN ('pending','failed')").n,
+    unread_messages: get('SELECT COUNT(*) n FROM contact_messages WHERE handled=0').n,
+  });
+});
+
+// ---------------------------------------------------------------- bookings
+r.get('/bookings', (req, res) => {
+  const q = req.query;
+  const where = ['1=1']; const args = [];
+  if (isDateStr(q.from)) { where.push('r.start_at >= ?'); args.push(localToUtc(q.from, 0)); }
+  if (isDateStr(q.to)) { where.push('r.start_at < ?'); args.push(localToUtc(addDays(q.to, 1), 0)); }
+  if (['private', 'shared', 'blocked'].includes(q.type)) { where.push('r.type = ?'); args.push(q.type); }
+  if (['pending', 'confirmed', 'cancelled', 'expired'].includes(q.status)) { where.push('r.status = ?'); args.push(q.status); }
+  else if (q.status !== 'all') where.push("r.status IN ('pending','confirmed','cancelled')");
+  if (q.customer) { where.push('EXISTS (SELECT 1 FROM reservation_participants p WHERE p.reservation_id=r.id AND p.user_id=?)'); args.push(Number(q.customer)); }
+  if (q.q) {
+    where.push(`(r.reference LIKE ? OR EXISTS (SELECT 1 FROM reservation_participants p JOIN users u ON u.id=p.user_id JOIN customer_profiles pr ON pr.user_id=u.id
+      WHERE p.reservation_id=r.id AND (u.email LIKE ? OR pr.first_name || ' ' || pr.last_name LIKE ?)))`);
+    const like = `%${clean(q.q, 80)}%`; args.push(like, like, like);
+  }
+  const rows = all(`SELECT r.*,
+      (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed')) participants,
+      (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id ORDER BY p.is_host DESC, p.joined_at LIMIT 1) host,
+      (SELECT COALESCE(SUM(pay.amount_cents - pay.refunded_cents),0) FROM payments pay WHERE pay.reservation_id=r.id AND pay.status IN ('succeeded','partially_refunded','refunded')) collected_cents,
+      (SELECT COUNT(*) FROM payments pay WHERE pay.reservation_id=r.id AND pay.status='pending') pending_payments,
+      (SELECT COALESCE(SUM(p.corporate_minutes),0) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status='confirmed') corporate_minutes
+    FROM reservations r WHERE ${where.join(' AND ')} ORDER BY r.start_at ${q.order === 'desc' ? 'DESC' : 'ASC'} LIMIT 500`, ...args);
+  res.json({ bookings: rows.map((x) => ({ ...x, date: localDate(x.start_at), time: localTime(x.start_at) })) });
+});
+r.get('/bookings/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const booking = B.reservationDetail(id, req.user.id, true);
+  const pays = all('SELECT p.*, pr.first_name, pr.last_name FROM payments p LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=? ORDER BY p.id', id);
+  const refunds = all('SELECT f.* FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.reservation_id=? ORDER BY f.id', id);
+  const creds = all('SELECT c.*, pr.first_name FROM access_credentials c LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id WHERE c.reservation_id=?', id).map((c) => ({ ...c, token: undefined, state: AC.credentialState(c) }));
+  res.json({ booking, payments: pays, refunds, credentials: creds });
+});
+r.post('/bookings', wrap(async (req, res) => {
+  const b = req.body || {};
+  const user = A.loadUser(Number(b.user_id));
+  if (!user) fail(404, 'Customer not found');
+  const mode = ['checkout', 'manual', 'complimentary'].includes(b.payment) ? b.payment : 'checkout';
+  const out = await B.createBooking(user, { start_at: Number(b.start_at), type: b.type, code: b.code }, {
+    admin: true, actorId: req.user.id, adminPayment: mode, complimentary: mode === 'complimentary', notes: clean(b.notes, 500) || null,
+  });
+  audit(req.user.id, 'admin.create_booking', 'reservation', out.reservation.id, { mode, user: user.id });
+  res.status(201).json(out);
+}));
+r.post('/bookings/:id/move', wrap(async (req, res) => {
+  B.moveReservation(req.user, Number(req.params.id), Number(req.body?.start_at));
+  res.json({ booking: B.reservationDetail(Number(req.params.id), req.user.id, true) });
+}));
+r.patch('/bookings/:id', wrap(async (req, res) => {
+  B.updateReservationMeta(req.user, Number(req.params.id), req.body || {});
+  res.json({ booking: B.reservationDetail(Number(req.params.id), req.user.id, true) });
+}));
+r.post('/bookings/:id/cancel', wrap(async (req, res) => {
+  B.cancelReservation(req.user, Number(req.params.id), clean(req.body?.reason, 300) || 'Cancelled by Privora');
+  res.json({ booking: B.reservationDetail(Number(req.params.id), req.user.id, true) });
+}));
+r.post('/participants/:pid/cancel', wrap(async (req, res) => {
+  const pct = req.body?.refund_percent == null ? 100 : Math.max(0, Math.min(100, Number(req.body.refund_percent)));
+  B.cancelParticipant(req.user, Number(req.params.pid), { isAdmin: true, reason: clean(req.body?.reason, 300) || 'Cancelled by Privora', refundPercentOverride: pct });
+  res.json({ ok: true });
+}));
+r.post('/block', wrap(async (req, res) => {
+  res.status(201).json({ id: B.blockSlot(req.user, Number(req.body?.start_at), clean(req.body?.notes, 300)) });
+}));
+r.get('/day', (req, res) => {
+  const date = isDateStr(req.query.date) ? req.query.date : localDate(Date.now());
+  const av = B.getAvailability(date, null);
+  const slots = B.daySlots(date).map((s) => {
+    const rr = get(`SELECT r.id, r.reference, r.type, r.status, r.capacity,
+      (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed')) participants,
+      (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed') ORDER BY p.is_host DESC LIMIT 1) host
+      FROM reservations r WHERE r.status IN ('pending','confirmed') AND r.start_at < ? AND r.end_at > ?`, s.end_at, s.start_at);
+    return { ...s, reservation: rr || null, past: s.start_at <= Date.now() };
+  });
+  res.json({ date, closed: av.closed, slots });
+});
+
+// ---------------------------------------------------------------- customers
+r.get('/customers', (req, res) => {
+  const like = `%${clean(req.query.q, 80)}%`;
+  const rows = all(`SELECT u.id, u.email, u.role, u.status, u.email_verified_at, u.created_at, u.is_sample, p.first_name, p.last_name, p.phone, p.discount_eligible,
+      (SELECT COUNT(*) FROM reservation_participants rp WHERE rp.user_id=u.id AND rp.status='confirmed') bookings,
+      (SELECT COALESCE(SUM(amount_cents - refunded_cents),0) FROM payments pay WHERE pay.user_id=u.id AND pay.status IN ('succeeded','partially_refunded','refunded')) spent_cents,
+      (SELECT a.name FROM corporate_employees e JOIN corporate_accounts a ON a.id=e.corporate_account_id WHERE e.user_id=u.id AND e.status='active' LIMIT 1) company
+    FROM users u LEFT JOIN customer_profiles p ON p.user_id=u.id
+    WHERE (u.email LIKE ? OR p.first_name || ' ' || p.last_name LIKE ? OR p.phone LIKE ?) ${req.query.role ? 'AND u.role = ?' : ''}
+    ORDER BY u.created_at DESC LIMIT 500`, like, like, like, ...(req.query.role ? [req.query.role] : []));
+  res.json({ customers: rows });
+});
+r.get('/customers/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const u = A.loadUser(id);
+  if (!u) fail(404, 'Customer not found');
+  res.json({
+    customer: { ...A.publicUser(u), discount_eligible: !!u.discount_eligible },
+    bookings: B.myBookings(id).sort((a, b) => b.start_at - a.start_at),
+    payments: all('SELECT * FROM payments WHERE user_id=? ORDER BY created_at DESC', id),
+    refunds: all('SELECT f.* FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.user_id=? ORDER BY f.id DESC', id),
+    discounts: all(`SELECT d.*, (SELECT COUNT(*) FROM discount_usages x WHERE x.code_id=d.id AND x.user_id=? AND x.status='used') used
+      FROM discount_codes d WHERE d.assigned_user_id=? ORDER BY d.created_at DESC`, id, id),
+    corporate: C.membershipFor(id),
+    notifications: all('SELECT id, template, subject, status, created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 30', id),
+  });
+});
+r.patch('/customers/:id', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const b = req.body || {};
+  if (id === req.user.id && b.status === 'suspended') fail(400, 'You cannot suspend your own account');
+  tx(() => {
+    if (['active', 'suspended'].includes(b.status)) {
+      run('UPDATE users SET status=?, updated_at=? WHERE id=?', b.status, Date.now(), id);
+      if (b.status === 'suspended') run('DELETE FROM sessions WHERE user_id=?', id);
+    }
+    if (b.discount_eligible != null) run('UPDATE customer_profiles SET discount_eligible=? WHERE user_id=?', b.discount_eligible ? 1 : 0, id);
+    if (b.notes != null) run('UPDATE customer_profiles SET notes=? WHERE user_id=?', clean(b.notes, 1000), id);
+    if (b.role && A.ROLES[b.role]) run('UPDATE users SET role=? WHERE id=?', b.role, id);
+    if (b.verify_email) run('UPDATE users SET email_verified_at=COALESCE(email_verified_at, ?) WHERE id=?', Date.now(), id);
+    audit(req.user.id, 'admin.update_customer', 'user', id, b);
+  });
+  res.json({ ok: true });
+}));
+/** Create a personal discount code for a customer */
+r.post('/customers/:id/discount', wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const pct = Number(req.body?.percent); const days = Number(req.body?.days || 30);
+  if (!(pct > 0 && pct <= 100)) fail(400, 'Percentage must be between 1 and 100');
+  const code = D.generateCode('VIP');
+  const until = Date.now() + days * 864e5;
+  insert(`INSERT INTO discount_codes (code, description, kind, value, visibility, assigned_user_id, applies_to, valid_until, max_uses, max_uses_per_user, active, source, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, code, clean(req.body?.description) || 'Personal discount', 'percent', Math.round(pct * 100), 'personal', id, 'all', until, Number(req.body?.max_uses) || 1, Number(req.body?.max_uses) || 1, 1, 'manual', Date.now());
+  notifyLater(id, 'discount_issued', { code, percent: pct, until: new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), reason: clean(req.body?.description) || 'A personal code from the Privora team.' });
+  res.status(201).json({ code });
+}));
+
+// ---------------------------------------------------------------- finance
+r.get('/finance', (req, res) => {
+  const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'day';
+  const today = localDate(Date.now());
+  const buckets = [];
+  if (period === 'day') for (let i = 29; i >= 0; i--) { const d = addDays(today, -i); buckets.push({ label: d, from: localToUtc(d, 0), to: localToUtc(addDays(d, 1), 0) }); }
+  if (period === 'week') { const ws = weekStart(today); for (let i = 11; i >= 0; i--) { const d = addDays(ws, -7 * i); buckets.push({ label: d, from: localToUtc(d, 0), to: localToUtc(addDays(d, 7), 0) }); } }
+  if (period === 'month') {
+    const p = parts(Date.now());
+    for (let i = 11; i >= 0; i--) {
+      const dt = new Date(Date.UTC(p.y, p.m - 1 - i, 1)); const nx = new Date(Date.UTC(p.y, p.m - i, 1));
+      const f = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-01`;
+      const t = `${nx.getUTCFullYear()}-${String(nx.getUTCMonth() + 1).padStart(2, '0')}-01`;
+      buckets.push({ label: f.slice(0, 7), from: localToUtc(f, 0), to: localToUtc(t, 0) });
+    }
+  }
+  const series = buckets.map((b) => ({ label: b.label, ...revenueBetween(b.from, b.to) }));
+  const t0 = localToUtc(today, 0); const ws = localToUtc(weekStart(today), 0);
+  res.json({
+    period, series,
+    totals: {
+      today: revenueBetween(t0, Date.now() + 1), week: revenueBetween(ws, Date.now() + 1),
+      month: revenueBetween(monthStart(Date.now()), Date.now() + 1), all_time: revenueBetween(0, Date.now() + 1),
+    },
+    test_mode_share: get("SELECT COALESCE(SUM(amount_cents),0) n FROM payments WHERE mode='test' AND status IN ('succeeded','refunded','partially_refunded')").n,
+    open_invoices: get("SELECT COUNT(*) n, COALESCE(SUM(amount_cents),0) total FROM corporate_invoices WHERE status='open'"),
+  });
+});
+r.get('/transactions', (req, res) => {
+  const rows = all(`SELECT p.*, pr.first_name, pr.last_name, u.email, r.reference reservation_reference FROM payments p
+    LEFT JOIN users u ON u.id=p.user_id LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id LEFT JOIN reservations r ON r.id=p.reservation_id
+    WHERE p.status != 'expired' ORDER BY p.created_at DESC LIMIT 1000`);
+  const refunds = all(`SELECT f.*, p.reference payment_reference, pr.first_name, pr.last_name FROM refunds f JOIN payments p ON p.id=f.payment_id
+    LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id ORDER BY f.created_at DESC LIMIT 500`);
+  if (req.query.format === 'csv') {
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [['reference', 'date', 'customer', 'email', 'description', 'status', 'provider', 'mode', 'gross_eur', 'vat_eur', 'net_eur', 'vat_rate', 'discount_eur', 'refunded_eur'].join(',')];
+    for (const p of rows) lines.push([p.reference, new Date(p.paid_at || p.created_at).toISOString(), `${p.first_name || ''} ${p.last_name || ''}`, p.email, p.description, p.status, p.provider, p.mode, (p.amount_cents / 100).toFixed(2), (p.vat_cents / 100).toFixed(2), (p.net_cents / 100).toFixed(2), (p.vat_rate_bp / 100).toFixed(2), (p.discount_cents / 100).toFixed(2), (p.refunded_cents / 100).toFixed(2)].map(esc).join(','));
+    res.set('Content-Disposition', `attachment; filename="privora-transactions-${localDate(Date.now())}.csv"`);
+    return res.type('text/csv').send(lines.join('\n'));
+  }
+  res.json({ payments: rows, refunds });
+});
+r.post('/refunds/:id/retry', wrap(async (req, res) => {
+  run("UPDATE refunds SET status='pending', error=NULL WHERE id=? AND status='failed'", Number(req.params.id));
+  await P.processRefund(Number(req.params.id));
+  res.json({ refund: get('SELECT * FROM refunds WHERE id=?', Number(req.params.id)) });
+}));
+
+// ---------------------------------------------------------------- discounts
+r.get('/discounts', (req, res) => {
+  res.json({
+    discounts: all(`SELECT d.*, pr.first_name, pr.last_name, u.email assigned_email, a.name company,
+      (SELECT COUNT(*) FROM discount_usages x WHERE x.code_id=d.id AND x.status='used') used,
+      (SELECT COALESCE(SUM(amount_cents),0) FROM discount_usages x WHERE x.code_id=d.id AND x.status='used') discounted_cents
+      FROM discount_codes d LEFT JOIN users u ON u.id=d.assigned_user_id LEFT JOIN customer_profiles pr ON pr.user_id=d.assigned_user_id
+      LEFT JOIN corporate_accounts a ON a.id=d.corporate_account_id ORDER BY d.created_at DESC`),
+    loyalty: S.getSetting('loyalty'),
+  });
+});
+function discountInput(b, existing) {
+  const o = {};
+  if (!existing || b.code != null) {
+    o.code = clean(b.code, 40).toUpperCase();
+    if (!/^[A-Z0-9-]{3,40}$/.test(o.code)) fail(400, 'Code must be 3–40 characters: letters, numbers or dashes');
+  }
+  const kind = b.kind ?? existing?.kind;
+  if (!['percent', 'fixed'].includes(kind)) fail(400, 'Choose percentage or fixed amount');
+  o.kind = kind;
+  if (b.value != null) {
+    const v = Number(b.value);
+    if (kind === 'percent' && !(v > 0 && v <= 100)) fail(400, 'Percentage must be between 0 and 100');
+    if (kind === 'fixed' && !(v > 0 && v <= 10000)) fail(400, 'Amount must be positive');
+    o.value = Math.round(v * 100); // percent -> bp, euro -> cents
+  } else if (!existing) fail(400, 'Value is required');
+  const vis = b.visibility ?? existing?.visibility ?? 'public';
+  if (!['public', 'personal'].includes(vis) && !(existing && existing.visibility === 'corporate')) fail(400, 'Invalid visibility');
+  o.visibility = vis;
+  if (vis === 'personal') {
+    const uid = Number(b.assigned_user_id ?? existing?.assigned_user_id);
+    if (!get('SELECT 1 FROM users WHERE id=?', uid)) fail(400, 'Choose the customer this personal code belongs to');
+    o.assigned_user_id = uid;
+  } else if (vis === 'public') o.assigned_user_id = null;
+  if (b.applies_to != null) { if (!['all', 'private', 'shared'].includes(b.applies_to)) fail(400, 'Invalid scope'); o.applies_to = b.applies_to; }
+  const ts = (v) => (v ? (isDateStr(v) ? localToUtc(v, 0) : Number(v)) : null);
+  if ('valid_from' in b) o.valid_from = ts(b.valid_from);
+  if ('valid_until' in b) o.valid_until = b.valid_until ? (isDateStr(b.valid_until) ? localToUtc(addDays(b.valid_until, 1), 0) - 1 : Number(b.valid_until)) : null;
+  if ('max_uses' in b) o.max_uses = b.max_uses === '' || b.max_uses == null ? null : Math.max(1, Number(b.max_uses));
+  if ('max_uses_per_user' in b) o.max_uses_per_user = b.max_uses_per_user === '' || b.max_uses_per_user == null ? null : Math.max(1, Number(b.max_uses_per_user));
+  if ('description' in b) o.description = clean(b.description, 200);
+  if ('active' in b) o.active = b.active ? 1 : 0;
+  return o;
+}
+r.post('/discounts', wrap(async (req, res) => {
+  const o = discountInput(req.body || {}, null);
+  if (get('SELECT 1 FROM discount_codes WHERE code=?', o.code)) fail(409, 'This code already exists');
+  const id = insert(`INSERT INTO discount_codes (code, description, kind, value, visibility, assigned_user_id, applies_to, valid_from, valid_until, max_uses, max_uses_per_user, active, source, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, o.code, o.description || null, o.kind, o.value, o.visibility, o.assigned_user_id || null, o.applies_to || 'all',
+  o.valid_from ?? null, o.valid_until ?? null, o.max_uses ?? null, o.max_uses_per_user ?? null, o.active ?? 1, 'manual', Date.now());
+  if (o.visibility === 'personal') {
+    const code = get('SELECT * FROM discount_codes WHERE id=?', id);
+    notifyLater(o.assigned_user_id, 'discount_issued', { code: code.code, percent: code.kind === 'percent' ? code.value / 100 : 0, until: code.valid_until ? new Date(code.valid_until).toLocaleDateString('en-GB') : 'further notice', reason: code.description || 'A personal code from the Privora team.' });
+  }
+  audit(req.user.id, 'admin.create_discount', 'discount', id, o);
+  res.status(201).json({ id });
+}));
+r.patch('/discounts/:id', wrap(async (req, res) => {
+  const ex = get('SELECT * FROM discount_codes WHERE id=?', Number(req.params.id));
+  if (!ex) fail(404, 'Not found');
+  const o = discountInput(req.body || {}, ex);
+  delete o.code;
+  const keys = Object.keys(o);
+  if (keys.length) run(`UPDATE discount_codes SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => o[k]), ex.id);
+  audit(req.user.id, 'admin.update_discount', 'discount', ex.id, o);
+  res.json({ ok: true });
+}));
+
+// ---------------------------------------------------------------- corporate
+r.get('/corporate/packages', (req, res) => res.json({ packages: all('SELECT * FROM corporate_packages ORDER BY sort, id') }));
+function packageInput(b) {
+  const o = {};
+  if (b.name != null) { o.name = clean(b.name, 60); if (!o.name) fail(400, 'Name required'); }
+  if (b.code != null) { o.code = clean(b.code, 30).toUpperCase(); if (!/^[A-Z0-9_-]{2,30}$/.test(o.code)) fail(400, 'Invalid code'); }
+  if (b.monthly_price != null) { o.monthly_price_cents = Math.round(Number(b.monthly_price) * 100); if (!(o.monthly_price_cents >= 0)) fail(400, 'Invalid price'); }
+  if (b.hours_per_week != null) { o.hours_per_week = Number(b.hours_per_week); if (!(o.hours_per_week > 0 && o.hours_per_week <= 168)) fail(400, 'Invalid hours'); }
+  if (b.reference_hourly != null) o.reference_hourly_cents = Math.round(Number(b.reference_hourly) * 100);
+  if (b.employee_discount_percent != null) { o.employee_discount_bp = Math.round(Number(b.employee_discount_percent) * 100); if (!(o.employee_discount_bp >= 0 && o.employee_discount_bp <= 10000)) fail(400, 'Invalid discount'); }
+  if (b.description != null) o.description = clean(b.description, 500);
+  if (b.active != null) o.active = b.active ? 1 : 0;
+  if (b.sort != null) o.sort = Number(b.sort) || 0;
+  return o;
+}
+r.post('/corporate/packages', wrap(async (req, res) => {
+  const o = packageInput(req.body || {});
+  for (const k of ['name', 'code', 'monthly_price_cents', 'hours_per_week']) if (o[k] == null) fail(400, `${k} is required`);
+  const id = insert(`INSERT INTO corporate_packages (code, name, monthly_price_cents, hours_per_week, reference_hourly_cents, employee_discount_bp, description, active, sort)
+    VALUES (?,?,?,?,?,?,?,?,?)`, o.code, o.name, o.monthly_price_cents, o.hours_per_week, o.reference_hourly_cents || 0, o.employee_discount_bp || 0, o.description || null, o.active ?? 1, o.sort || 0);
+  res.status(201).json({ id });
+}));
+r.patch('/corporate/packages/:id', wrap(async (req, res) => {
+  const o = packageInput(req.body || {});
+  const keys = Object.keys(o);
+  if (keys.length) run(`UPDATE corporate_packages SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => o[k]), Number(req.params.id));
+  for (const a of all('SELECT id FROM corporate_accounts WHERE package_id=?', Number(req.params.id))) C.syncEmployeeCode(a.id);
+  audit(req.user.id, 'admin.update_package', 'corporate_package', Number(req.params.id), o);
+  res.json({ ok: true });
+}));
+r.get('/corporate/accounts', (req, res) => {
+  const today = localDate(Date.now());
+  res.json({
+    accounts: all(`SELECT a.*, p.name package_name, p.monthly_price_cents, p.hours_per_week,
+      (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='active') employees,
+      (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='invited') invited
+      FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id ORDER BY a.created_at DESC`).map((a) => ({ ...a, balance: C.balance(a.id, today) })),
+  });
+});
+r.post('/corporate/accounts', wrap(async (req, res) => {
+  const b = req.body || {};
+  const name = clean(b.name, 120); const email = clean(b.billing_email, 200).toLowerCase();
+  if (!name) fail(400, 'Company name required');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) fail(400, 'Valid billing email required');
+  const pkg = get('SELECT * FROM corporate_packages WHERE id=? AND active=1', Number(b.package_id));
+  if (!pkg) fail(400, 'Choose an active package');
+  const start = Date.now(); const end = C.addMonths(start, 1);
+  const id = tx(() => {
+    const aid = insert(`INSERT INTO corporate_accounts (name, vat_number, billing_email, contact_name, package_id, status, current_period_start, current_period_end, auto_renew, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`, name, clean(b.vat_number, 40) || null, email, clean(b.contact_name, 120) || null, pkg.id, 'active', start, end, b.auto_renew === false ? 0 : 1, Date.now());
+    C.syncEmployeeCode(aid);
+    C.createInvoice(aid, start, end);
+    return aid;
+  });
+  if (b.admin_email) inviteEmployee(id, b.admin_email, 'admin');
+  audit(req.user.id, 'admin.create_corporate', 'corporate_account', id, { name, package: pkg.code });
+  res.status(201).json({ id });
+}));
+r.get('/corporate/accounts/:id', (req, res) => {
+  const s = C.accountSummary(Number(req.params.id));
+  if (!s) fail(404, 'Account not found');
+  res.json(s);
+});
+r.patch('/corporate/accounts/:id', wrap(async (req, res) => {
+  const id = Number(req.params.id); const b = req.body || {};
+  const o = {};
+  if (b.name != null) o.name = clean(b.name, 120);
+  if (b.billing_email != null) o.billing_email = clean(b.billing_email, 200);
+  if (b.vat_number != null) o.vat_number = clean(b.vat_number, 40);
+  if (b.contact_name != null) o.contact_name = clean(b.contact_name, 120);
+  if (b.package_id != null) { if (!get('SELECT 1 FROM corporate_packages WHERE id=?', Number(b.package_id))) fail(400, 'Unknown package'); o.package_id = Number(b.package_id); }
+  if (['active', 'paused', 'cancelled'].includes(b.status)) o.status = b.status;
+  if (b.auto_renew != null) o.auto_renew = b.auto_renew ? 1 : 0;
+  const keys = Object.keys(o);
+  tx(() => {
+    if (keys.length) run(`UPDATE corporate_accounts SET ${keys.map((k) => `${k}=?`).join(', ')} WHERE id=?`, ...keys.map((k) => o[k]), id);
+    if (o.package_id) {
+      // New package applies to the current week's allowance going forward.
+      const pkg = get('SELECT hours_per_week FROM corporate_packages WHERE id=?', o.package_id);
+      run('UPDATE package_balances SET minutes_allotted=? WHERE corporate_account_id=? AND week_start >= ?', Math.round(pkg.hours_per_week * 60), id, weekStart(localDate(Date.now())));
+    }
+    C.syncEmployeeCode(id);
+  });
+  audit(req.user.id, 'admin.update_corporate', 'corporate_account', id, o);
+  res.json({ ok: true });
+}));
+r.post('/corporate/accounts/:id/invite', wrap(async (req, res) => res.json(inviteEmployee(Number(req.params.id), req.body?.email, req.body?.role === 'admin' ? 'admin' : 'employee'))));
+r.post('/corporate/accounts/:id/employees/:eid/remove', wrap(async (req, res) => { removeEmployee(Number(req.params.id), Number(req.params.eid), req.user.id); res.json({ ok: true }); }));
+r.post('/corporate/accounts/:id/renew', wrap(async (req, res) => {
+  const a = get('SELECT * FROM corporate_accounts WHERE id=?', Number(req.params.id));
+  if (!a) fail(404, 'Not found');
+  const start = Math.max(a.current_period_end, Date.now() - 864e5 * 0); const end = C.addMonths(a.current_period_end, 1);
+  const inv = tx(() => {
+    run("UPDATE corporate_accounts SET current_period_start=?, current_period_end=?, status='active' WHERE id=?", a.current_period_end, end, a.id);
+    return C.createInvoice(a.id, a.current_period_end, end);
+  });
+  void start;
+  audit(req.user.id, 'admin.renew_corporate', 'corporate_account', a.id, { invoice: inv.number });
+  res.json({ invoice: inv });
+}));
+r.post('/corporate/invoices/:id/:action', wrap(async (req, res) => {
+  const inv = get('SELECT i.*, a.billing_email, p.name pname FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id JOIN corporate_packages p ON p.id=i.package_id WHERE i.id=?', Number(req.params.id));
+  if (!inv) fail(404, 'Invoice not found');
+  if (req.params.action === 'paid') run("UPDATE corporate_invoices SET status='paid', paid_at=? WHERE id=? AND status='open'", Date.now(), inv.id);
+  else if (req.params.action === 'void') run("UPDATE corporate_invoices SET status='void' WHERE id=? AND status='open'", inv.id);
+  else if (req.params.action === 'send') {
+    await notify(null, 'corporate_invoice', { number: inv.number, package: inv.pname, amount: inv.amount_cents, vat: inv.vat_cents, net: inv.net_cents, period: `${localDate(inv.period_start)} → ${localDate(inv.period_end)}` }, { to: inv.billing_email });
+  } else fail(400, 'Unknown action');
+  audit(req.user.id, `admin.invoice_${req.params.action}`, 'corporate_invoice', inv.id);
+  res.json({ invoice: get('SELECT * FROM corporate_invoices WHERE id=?', inv.id) });
+}));
+
+// ---------------------------------------------------------------- notifications & messages
+r.get('/notifications', (req, res) => {
+  res.json({ email_mode: emailMode(), notifications: all(`SELECT n.id, n.user_id, n.template, n.to_address, n.subject, n.status, n.error, n.created_at, n.sent_at
+    FROM notifications n ORDER BY n.id DESC LIMIT 300`) });
+});
+r.get('/notifications/:id', (req, res) => res.json({ notification: get('SELECT * FROM notifications WHERE id=?', Number(req.params.id)) }));
+r.post('/notifications/run-reminders', (req, res) => res.json({ sent: B.sendReminders() }));
+r.get('/messages', (req, res) => res.json({ messages: all('SELECT * FROM contact_messages ORDER BY created_at DESC LIMIT 200') }));
+r.post('/messages/:id/handled', (req, res) => { run('UPDATE contact_messages SET handled=1 WHERE id=?', Number(req.params.id)); res.json({ ok: true }); });
+
+// ---------------------------------------------------------------- access control
+r.get('/access', (req, res) => {
+  const now = Date.now();
+  res.json({
+    provider: AC.providerStatus(), providers: AC.PROVIDERS, settings: S.getSetting('access'),
+    credentials: all(`SELECT c.id, c.reservation_id, c.user_id, c.pin, c.valid_from, c.valid_until, c.status, c.revoked_reason, c.provider, r.reference, pr.first_name, pr.last_name
+      FROM access_credentials c JOIN reservations r ON r.id=c.reservation_id LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id
+      WHERE c.valid_until > ? ORDER BY c.valid_from LIMIT 200`, now - 864e5).map((c) => ({ ...c, state: AC.credentialState(c, now) })),
+    events: all(`SELECT e.*, c.pin, pr.first_name, pr.last_name FROM access_events e LEFT JOIN access_credentials c ON c.id=e.credential_id
+      LEFT JOIN customer_profiles pr ON pr.user_id=c.user_id ORDER BY e.at DESC LIMIT 100`),
+  });
+});
+r.post('/access/validate', (req, res) => res.json(AC.verify({ pin: req.body?.pin, token: req.body?.token }, 'admin_test')));
+r.post('/access/:id/revoke', (req, res) => {
+  run("UPDATE access_credentials SET status='revoked', revoked_reason='Revoked by admin' WHERE id=?", Number(req.params.id));
+  audit(req.user.id, 'admin.revoke_access', 'access_credential', Number(req.params.id));
+  res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- settings
+r.get('/settings', (req, res) => res.json({
+  settings: S.allSettings(),
+  system: {
+    payment_provider: P.provider(), payment_mode: config.paymentMode, stripe_configured: !!config.stripe.secretKey, stripe_webhook_configured: !!config.stripe.webhookSecret,
+    email_mode: emailMode(), access: AC.providerStatus(), app_url: config.appUrl, timezone: config.timezone,
+  },
+}));
+r.put('/settings/:key', wrap(async (req, res) => {
+  const v = S.setSetting(req.params.key, req.body || {}, req.user.id);
+  audit(req.user.id, 'admin.update_settings', 'settings', null, { key: req.params.key, value: v });
+  res.json({ key: req.params.key, value: v });
+}));
+r.get('/audit', (req, res) => res.json({ entries: all('SELECT a.*, p.first_name FROM audit_log a LEFT JOIN customer_profiles p ON p.user_id=a.actor_user_id ORDER BY a.id DESC LIMIT 200') }));
+
+void vatSplit; void localMinutes;
+module.exports = r;

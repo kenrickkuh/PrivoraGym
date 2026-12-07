@@ -1,0 +1,484 @@
+import { api, esc, eur, pct, fmt, todayStr, addDays, dateNoon, icon, toast, toastErr, sheet, confirmSheet, busy, formData, router, go } from './core.js';
+
+const $ = (s, r = document) => r.querySelector(s);
+const view = $('#view'); const head = $('#ahead'); const side = $('#side');
+let me = null; let cfg = null;
+
+// ------------------------------------------------------------------ shell
+const NAV = [
+  ['Operations', [['/', 'chart', 'Overview'], ['/calendar', 'calendar', 'Day planner'], ['/bookings', 'bookings', 'Bookings'], ['/customers', 'users', 'Customers']]],
+  ['Business', [['/finance', 'card', 'Finance'], ['/discounts', 'tag', 'Discounts'], ['/corporate', 'building', 'Corporate']]],
+  ['System', [['/access', 'key', 'Access control'], ['/notifications', 'mail', 'Notifications'], ['/messages', 'bell', 'Messages'], ['/settings', 'settings', 'Settings']]],
+];
+function renderSide(path) {
+  side.innerHTML = `<div class="brand"><a href="#/" class="wordmark">PRIV<b>O</b>RA</a><div class="tiny">ADMINISTRATION</div></div>
+    ${NAV.map(([g, items]) => `<div class="nav-group">${g}</div>${items.map(([p, ic, l]) => `<a class="nav-item ${(p === '/' ? path === '/' : path.startsWith(p)) ? 'active' : ''}" href="#${p}">${icon(ic, 18)}${l}</a>`).join('')}`).join('')}
+    <div class="side-foot"><a class="nav-item" href="/app/">${icon('phone', 18)}Customer app</a><a class="nav-item" href="/" target="_blank">${icon('home', 18)}Website</a>
+    <button class="nav-item" id="logout" style="width:100%;background:none;border:0;cursor:pointer">${icon('logout', 18)}Log out</button></div>`;
+  $('#logout').onclick = async () => { await api('POST', '/api/auth/logout'); location.reload(); };
+  side.classList.remove('open');
+}
+function header(title, actions = '') {
+  head.innerHTML = `<div class="row"><button class="icon-btn menu-btn" id="mb">${icon('menu', 18)}</button><h1>${esc(title)}</h1></div><div class="row wrap" style="gap:10px">${actions}</div>`;
+  $('#mb').onclick = () => side.classList.toggle('open');
+}
+const load = () => { view.innerHTML = '<div class="grid grid-4">' + '<div class="skeleton" style="height:120px"></div>'.repeat(4) + '</div><div class="skeleton" style="height:300px;margin-top:16px"></div>'; };
+const stat = (label, value, sub = '') => `<div class="card stat"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+const sampleBadge = (x) => (x ? '<span class="badge" title="Sample data">Sample</span>' : '');
+const statusB = (s) => `<span class="badge ${({ confirmed: 'badge-ok', succeeded: 'badge-ok', paid: 'badge-ok', active: 'badge-ok', granted: 'badge-ok', sent: 'badge-ok', pending: 'badge-gold', open: 'badge-gold', invited: 'badge-gold', partially_refunded: 'badge-gold', logged: 'badge-gold', scheduled: 'badge-gold', cancelled: 'badge-err', failed: 'badge-err', suspended: 'badge-err', revoked: 'badge-err', denied: 'badge-err', refunded: '' })[s] || ''}">${esc(String(s).replace('_', ' '))}</span>`;
+const typeB = (t) => (t === 'private' ? '<span class="badge badge-gold">Private</span>' : t === 'shared' ? '<span class="badge">Open</span>' : '<span class="badge">Blocked</span>');
+const pctf = (x) => `${Math.round(x * 100)}%`;
+const hrs = (m) => `${(m / 60).toLocaleString('en', { maximumFractionDigits: 1 })} h`;
+
+/** Single-series bar chart (SVG) with hover tooltips. Values are cents unless fmtV given. */
+function barChart(el, data, { fmtV = (v) => eur(v, { round: true }), label = (d) => d.label, height = 220 } = {}) {
+  const W = Math.max(el.clientWidth || 600, 300); const H = height; const pad = { l: 56, r: 8, t: 10, b: 26 };
+  const max = Math.max(1, ...data.map((d) => d.value));
+  const nice = (() => { const p = 10 ** Math.floor(Math.log10(max)); return Math.ceil(max / p) * p; })();
+  const iw = W - pad.l - pad.r; const ih = H - pad.t - pad.b;
+  const bw = iw / data.length; const gap = Math.max(2, bw * 0.28);
+  const ticks = [0, 0.5, 1].map((f) => nice * f);
+  const every = Math.ceil(data.length / 8);
+  const bars = data.map((d, i) => {
+    const h = (d.value / nice) * ih; const x = pad.l + i * bw + gap / 2; const w = bw - gap; const y = pad.t + ih - h; const r = Math.min(4, w / 2, h);
+    const path = h > 0 ? `M${x},${pad.t + ih}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${pad.t + ih}Z` : '';
+    return `<g data-i="${i}"><rect class="bar-hit" x="${pad.l + i * bw}" y="${pad.t}" width="${bw}" height="${ih}"/>${path ? `<path class="bar" d="${path}"/>` : ''}</g>`;
+  }).join('');
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Bar chart">
+    <g class="grid">${ticks.map((t) => `<line x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih - (t / nice) * ih}" y2="${pad.t + ih - (t / nice) * ih}"/>`).join('')}</g>
+    <g class="axis">${ticks.map((t) => `<text x="${pad.l - 10}" y="${pad.t + ih - (t / nice) * ih + 4}" text-anchor="end">${fmtV(t)}</text>`).join('')}
+    ${data.map((d, i) => (i % every === 0 ? `<text x="${pad.l + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${esc(label(d))}</text>` : '')).join('')}</g>
+    <line class="base" x1="${pad.l}" x2="${W - pad.r}" y1="${pad.t + ih}" y2="${pad.t + ih}"/>${bars}</svg><div class="tip hidden"></div>`;
+  const tip = el.querySelector('.tip');
+  el.querySelectorAll('g[data-i]').forEach((g) => {
+    g.onmouseenter = () => { const d = data[+g.dataset.i]; g.classList.add('hl'); tip.classList.remove('hidden'); tip.innerHTML = `<div class="muted">${esc(d.tipLabel || label(d))}</div><b>${fmtV(d.value)}</b>${d.extra ? `<div class="muted">${d.extra}</div>` : ''}`; const box = g.querySelector('.bar-hit').getBBox(); const sc = el.clientWidth / W; tip.style.left = `${(box.x + box.width / 2) * sc}px`; tip.style.top = `${(pad.t + ih - (d.value / nice) * ih) * sc}px`; };
+    g.onmouseleave = () => { g.classList.remove('hl'); tip.classList.add('hidden'); };
+  });
+}
+
+// ------------------------------------------------------------------ login
+function loginScreen() {
+  side.innerHTML = ''; side.style.display = 'none'; head.innerHTML = '';
+  view.innerHTML = `<div style="max-width:400px;margin:12vh auto 0" class="fade-in"><div class="wordmark">PRIV<b>O</b>RA</div><div class="eyebrow" style="margin-top:30px">Administration</div>
+    <h1 class="display" style="font-size:46px;margin:12px 0 26px">Secure access.</h1>
+    <form id="f" class="stack" style="--gap:14px"><label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="username"></label>
+    <label class="field"><span>Password</span><input class="input" name="password" type="password" required autocomplete="current-password"></label><div class="form-error" id="err"></div>
+    <button class="btn btn-gold btn-block btn-lg">Log in</button></form><p class="muted tiny" style="margin-top:20px">Only Privora administrators can access this area. All actions are logged.</p></div>`;
+  $('#f').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
+    try { const r = await api('POST', '/api/auth/login', formData(e.target)); if (!r.permissions.includes('admin.access')) { await api('POST', '/api/auth/logout'); throw new Error('This account is not an administrator.'); } location.reload(); }
+    catch (err) { $('#err').textContent = err.message; }
+  }); };
+}
+
+// ------------------------------------------------------------------ overview
+async function overview() {
+  header('Overview', `<a class="btn btn-gold btn-sm" href="#/bookings/new">${icon('plus', 16)} New booking</a>`);
+  load();
+  const o = await api('GET', '/api/admin/overview');
+  const m = o.month_revenue;
+  const warn = [];
+  if (o.payments.provider !== 'stripe') warn.push(`Payments run in <b>${o.payments.provider === 'test' ? 'TEST MODE' : 'disabled'}</b> — configure <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> to accept real payments.`);
+  else if (o.payments.mode === 'test') warn.push('Stripe is connected with <b>test keys</b>.');
+  if (o.email === 'log') warn.push('Email delivery is not configured (SMTP). Emails are stored in Notifications instead of sent.');
+  if (!o.access.hardware_connected) warn.push(`Door hardware not connected (${esc(o.access.label)}). Credentials are issued and validated, but no lock is programmed yet.`);
+  if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
+  view.innerHTML = `
+    ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
+    <div class="grid grid-4">
+      ${stat('Revenue this month', eur(m.gross_cents, { round: true }), `${eur(m.net_cents)} excl. VAT · ${eur(m.vat_cents)} VAT`)}
+      ${stat("Today's bookings", o.todays_bookings.length, `${o.upcoming_count} upcoming in total`)}
+      ${stat('Occupancy', pctf(o.occupancy_30d), `last 30 days · next 7 days ${pctf(o.occupancy_next7)}`)}
+      ${stat('Customers', o.customers, `+${o.new_customers_30d} in 30 days · ${o.corporate_clients} corporate clients`)}
+    </div>
+    <div class="grid" style="grid-template-columns:2fr 1fr;margin-top:16px">
+      <div class="card"><div class="card-head"><span class="panel-title">Revenue · last 14 days (incl. VAT, net of refunds)</span><a href="#/finance" class="small gold">Finance</a></div><div class="chart" id="rev"></div></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Today</span><a href="#/calendar" class="small gold">Planner</a></div>
+        ${o.todays_bookings.length ? `<div class="list">${o.todays_bookings.map((b) => `<a class="list-row" href="#/bookings/${b.id}"><div class="display" style="font-size:24px;width:64px">${fmt.time(b.start_at)}</div><div class="grow"><div class="small">${esc(b.host || '—')}</div><div class="muted tiny">${b.type === 'shared' ? `Open · ${b.participants}/${b.capacity}` : 'Private'}</div></div>${typeB(b.type)}</a>`).join('')}</div>` : '<div class="muted small">No bookings today.</div>'}</div>
+    </div>
+    <div class="grid grid-2" style="margin-top:16px">
+      <div class="card"><div class="card-head"><span class="panel-title">Popular booking times · 90 days</span></div><div class="chart" id="hours"></div></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Totals</span></div>
+        <div class="kv"><span>Total confirmed bookings</span><span>${o.total_bookings}</span></div>
+        <div class="kv"><span>Individual revenue (month)</span><span>${eur(m.individual_cents)}</span></div>
+        <div class="kv"><span>Corporate revenue (month)</span><span>${eur(m.corporate_cents)}</span></div>
+        <div class="kv"><span>Refunds (month)</span><span>${eur(m.refunds_cents)}</span></div>
+        <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
+    </div>`;
+  barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
+  const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')).filter((h) => +h >= 6 && +h <= 22);
+  barChart($('#hours'), hoursAll.map((h) => ({ label: h, tipLabel: `${h}:00`, value: o.popular_hours.find((x) => x.hour === h)?.count || 0 })), { fmtV: (v) => String(Math.round(v)), height: 200 });
+}
+
+// ------------------------------------------------------------------ day planner
+async function calendar(_, q) {
+  const date = q.date || todayStr();
+  header('Day planner', `<button class="icon-btn" id="prev">${icon('back', 16)}</button><input type="date" class="input" id="d" value="${date}" style="height:42px;width:170px"><button class="icon-btn" id="next">${icon('arrow', 16)}</button><a class="btn btn-gold btn-sm" href="#/bookings/new?date=${date}">${icon('plus', 16)} New booking</a>`);
+  $('#d').onchange = (e) => go(`/calendar?date=${e.target.value}`);
+  $('#prev').onclick = () => go(`/calendar?date=${addDays(date, -1)}`); $('#next').onclick = () => go(`/calendar?date=${addDays(date, 1)}`);
+  const r = await api('GET', `/api/admin/day?date=${date}`);
+  view.innerHTML = `<div class="eyebrow" style="margin-bottom:16px">${fmt.day(dateNoon(date))}</div>${r.closed ? '<div class="empty">Closed on this day.</div>' : `<div class="day-grid">${r.slots.map((s) => {
+    const x = s.reservation;
+    return `<div class="day-slot ${x ? x.type : 'free'} ${s.past ? 'past' : ''}"><div class="display" style="font-size:24px">${s.time}</div>
+      <div>${x ? `<a href="#/bookings/${x.id}"><b style="font-weight:500">${esc(x.host || x.reference)}</b> <span class="muted small">· ${x.reference}${x.type === 'shared' ? ` · ${x.participants}/${x.capacity}` : ''}</span></a>` : '<span class="small">Available</span>'}</div>
+      <div class="row" style="gap:8px">${x ? `${typeB(x.type)}${statusB(x.status)}` : (s.past ? '' : `<a class="btn btn-ghost btn-sm" href="#/bookings/new?date=${date}&start=${s.start_at}">Book</a><button class="btn btn-text small" data-block="${s.start_at}">Block</button>`)}</div></div>`;
+  }).join('')}</div>`}`;
+  view.querySelectorAll('[data-block]').forEach((b) => b.onclick = async () => {
+    const notes = prompt('Reason for blocking this slot (e.g. maintenance):', 'Maintenance'); if (notes === null) return;
+    try { await api('POST', '/api/admin/block', { start_at: Number(b.dataset.block), notes }); toast('Slot blocked'); calendar(_, q); } catch (err) { toastErr(err); }
+  });
+}
+
+// ------------------------------------------------------------------ bookings
+async function bookings(_, q) {
+  header('Bookings', `<a class="btn btn-gold btn-sm" href="#/bookings/new">${icon('plus', 16)} New booking</a>`);
+  const from = q.from ?? addDays(todayStr(), -7); const to = q.to ?? addDays(todayStr(), 30);
+  view.innerHTML = `<form class="filters" id="f">
+    <input class="input" name="q" placeholder="Search reference, name or email" value="${esc(q.q || '')}" style="min-width:260px">
+    <input class="input" type="date" name="from" value="${from}"><input class="input" type="date" name="to" value="${to}">
+    <select class="input" name="type"><option value="">All types</option>${['private', 'shared', 'blocked'].map((t) => `<option ${q.type === t ? 'selected' : ''} value="${t}">${t}</option>`).join('')}</select>
+    <select class="input" name="status"><option value="">Active &amp; cancelled</option>${['confirmed', 'pending', 'cancelled', 'expired', 'all'].map((t) => `<option ${q.status === t ? 'selected' : ''} value="${t}">${t}</option>`).join('')}</select>
+    ${q.customer ? `<input type="hidden" name="customer" value="${esc(q.customer)}"><span class="badge badge-gold">Customer #${esc(q.customer)}</span>` : ''}
+    <button class="btn btn-ghost btn-sm">Filter</button></form><div id="t"><div class="skeleton" style="height:300px"></div></div>`;
+  $('#f').onsubmit = (e) => { e.preventDefault(); const d = formData(e.target); go('/bookings?' + new URLSearchParams(Object.entries(d).filter(([, v]) => v !== ''))); };
+  const params = new URLSearchParams({ from, to, ...(q.q ? { q: q.q } : {}), ...(q.type ? { type: q.type } : {}), ...(q.status ? { status: q.status } : {}), ...(q.customer ? { customer: q.customer } : {}) });
+  const r = await api('GET', `/api/admin/bookings?${params}`);
+  $('#t').innerHTML = r.bookings.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Time</th><th>Reference</th><th>Customer</th><th>Type</th><th>Participants</th><th class="r">Collected</th><th>Status</th></tr></thead><tbody>
+    ${r.bookings.map((b) => `<tr class="clickable" data-href="#/bookings/${b.id}"><td>${fmt.dayShort(b.start_at)}</td><td class="num">${b.time}</td><td>${esc(b.reference)} ${sampleBadge(b.is_sample)}</td><td>${esc(b.host || '—')}</td><td>${typeB(b.type)}</td>
+      <td>${b.type === 'shared' ? `${b.participants}/${b.capacity}` : b.type === 'private' ? '1' : '—'}</td><td class="r num">${b.corporate_minutes ? `<span class="muted">${hrs(b.corporate_minutes)} corp.</span>` : eur(b.collected_cents)}</td><td>${statusB(b.status)}${b.pending_payments ? ' <span class="badge badge-gold">awaiting payment</span>' : ''}</td></tr>`).join('')}</tbody></table></div><p class="muted tiny" style="margin-top:10px">${r.bookings.length} bookings</p>`
+    : '<div class="empty">No bookings match these filters.</div>';
+  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
+}
+
+async function bookingDetail({ id }) {
+  header('Booking', `<a class="btn btn-ghost btn-sm" href="#/bookings">${icon('back', 16)} All bookings</a>`);
+  load();
+  const r = await api('GET', `/api/admin/bookings/${id}`);
+  const b = r.booking;
+  const active = ['pending', 'confirmed'].includes(b.status) && b.phase === 'upcoming';
+  view.innerHTML = `<div class="row wrap" style="gap:8px">${typeB(b.type)}${statusB(b.status)}<span class="badge">${esc(b.phase.replace('_', ' '))}</span><span class="badge">Source: ${esc(b.source)}</span></div>
+    <h2 class="display" style="font-size:48px;margin:14px 0 4px">${fmt.day(b.start_at)} · ${b.time} – ${b.end_time}</h2><div class="muted">${esc(b.reference)} · slot price ${eur(b.price_cents)} · VAT ${pct(b.vat_rate_bp)}</div>
+    ${b.cancel_reason ? `<div class="notice notice-err" style="margin-top:14px">${esc(b.cancel_reason)}</div>` : ''}
+    <div class="grid" style="grid-template-columns:1.4fr 1fr;margin-top:24px;align-items:start">
+      <div class="stack">
+        <div class="card"><div class="card-head"><span class="panel-title">Participants${b.type === 'shared' ? ` · ${b.participants_count}/${b.capacity}` : ''}</span></div>
+          <div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Name</th><th>Status</th><th class="r">Share</th><th class="r">Discount</th><th class="r">Net paid</th><th></th></tr></thead><tbody>
+          ${b.participants.map((p) => `<tr><td><a href="#/customers/${p.user_id}">${esc(p.name)}</a>${p.is_host ? ' <span class="badge badge-gold">host</span>' : ''}<div class="muted tiny">${esc(p.email)}</div></td><td>${statusB(p.status)}</td>
+            <td class="r num">${eur(p.share_cents)}</td><td class="r num">${p.discount_cents ? '−' + eur(p.discount_cents) : '—'}</td><td class="r num">${p.corporate_minutes ? hrs(p.corporate_minutes) + ' corp.' : eur(p.paid_cents)}</td>
+            <td class="r">${['confirmed', 'pending'].includes(p.status) ? `<button class="btn btn-text small" data-cancelp="${p.id}">Cancel</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>
+        <div class="card"><div class="card-head"><span class="panel-title">Payments</span></div>${r.payments.length ? `<div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Reference</th><th>Payer</th><th>Status</th><th class="r">Gross</th><th class="r">VAT</th><th class="r">Refunded</th></tr></thead><tbody>
+          ${r.payments.map((p) => `<tr><td>${esc(p.reference)} ${p.mode === 'test' ? '<span class="badge badge-test">test</span>' : ''}<div class="muted tiny">${esc(p.provider)} · ${fmt.dateTime(p.paid_at || p.created_at)}</div></td><td>${esc(p.first_name || '')}</td><td>${statusB(p.status)}</td><td class="r num">${eur(p.amount_cents)}</td><td class="r num">${eur(p.vat_cents)}</td><td class="r num">${p.refunded_cents ? eur(p.refunded_cents) : '—'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">No payments (company hours, complimentary or blocked).</div>'}
+          ${r.refunds.length ? `<hr class="hr"><div class="panel-title" style="margin-bottom:8px">Refunds</div>${r.refunds.map((f) => `<div class="kv small"><span>${esc(f.reason.replace('_', ' '))} · ${fmt.dateTime(f.created_at)} ${f.error ? `<span class="badge badge-err">${esc(f.error)}</span>` : ''}</span><span>${eur(f.amount_cents)} ${statusB(f.status)}</span></div>`).join('')}` : ''}</div>
+      </div>
+      <div class="stack">
+        ${active ? `<div class="card stack" style="--gap:12px"><span class="panel-title">Modify</span>
+          <label class="field"><span>Move to (date)</span><input class="input" type="date" id="mvDate" value="${b.date}"></label>
+          <label class="field"><span>Start time</span><select class="input" id="mvTime"></select></label><button class="btn btn-ghost btn-sm" id="mv">Move reservation</button>
+          ${b.type === 'shared' ? `<label class="field"><span>Capacity</span><input class="input" type="number" id="cap" min="${b.participants_count}" max="50" value="${b.capacity}"></label>` : ''}
+          <label class="field"><span>Internal notes</span><textarea class="input" id="notes" style="min-height:80px">${esc(b.notes || '')}</textarea></label><button class="btn btn-ghost btn-sm" id="save">Save</button>
+          <hr class="hr" style="margin:6px 0"><button class="btn btn-danger btn-sm" id="cancelAll">Cancel reservation (full refund)</button></div>` : `<div class="card"><div class="muted small">Notes</div><p>${esc(b.notes || '—')}</p></div>`}
+        <div class="card"><span class="panel-title">Access credentials</span>${r.credentials.length ? r.credentials.map((c) => `<div class="kv small"><span>${esc(c.first_name || '')} · PIN ${esc(c.pin)}<div class="muted tiny">${fmt.time(c.valid_from)}–${fmt.time(c.valid_until)}</div></span><span>${statusB(c.state)}</span></div>`).join('') : '<div class="muted small" style="margin-top:8px">None issued.</div>'}</div>
+      </div></div>`;
+  view.querySelectorAll('[data-cancelp]').forEach((btn) => btn.onclick = async () => {
+    const pctv = prompt('Refund percentage for this participant (0–100):', '100'); if (pctv === null) return;
+    try { await api('POST', `/api/admin/participants/${btn.dataset.cancelp}/cancel`, { refund_percent: Number(pctv), reason: 'Cancelled by Privora' }); toast('Participant cancelled'); bookingDetail({ id }); } catch (err) { toastErr(err); }
+  });
+  if (!active) return;
+  const fillTimes = async () => {
+    const d = $('#mvDate').value; const a = await api('GET', `/api/availability?date=${d}`);
+    $('#mvTime').innerHTML = a.slots.filter((s) => s.status === 'available' || s.start_at === b.start_at).map((s) => `<option value="${s.start_at}" ${s.start_at === b.start_at ? 'selected' : ''}>${s.time}</option>`).join('') || '<option value="">No free slots</option>';
+  };
+  $('#mvDate').onchange = fillTimes; fillTimes();
+  $('#mv').onclick = (e) => busy(e.target, async () => { try { await api('POST', `/api/admin/bookings/${id}/move`, { start_at: Number($('#mvTime').value) }); toast('Reservation moved; access windows updated'); bookingDetail({ id }); } catch (err) { toastErr(err); } });
+  $('#save').onclick = (e) => busy(e.target, async () => { try { await api('PATCH', `/api/admin/bookings/${id}`, { notes: $('#notes').value, ...($('#cap') ? { capacity: Number($('#cap').value) } : {}) }); toast('Saved'); } catch (err) { toastErr(err); } });
+  $('#cancelAll').onclick = async () => {
+    if (!(await confirmSheet({ title: 'Cancel this reservation?', body: 'All participants receive a full refund, access credentials are revoked and customers are notified.', confirm: 'Cancel reservation', danger: true }))) return;
+    try { await api('POST', `/api/admin/bookings/${id}/cancel`, { reason: 'Cancelled by Privora' }); toast('Reservation cancelled'); bookingDetail({ id }); } catch (err) { toastErr(err); }
+  };
+}
+
+async function newBooking(_, q) {
+  header('New booking', `<a class="btn btn-ghost btn-sm" href="#/bookings">${icon('back', 16)} Back</a>`);
+  const date = q.date || todayStr();
+  view.innerHTML = `<form class="card stack" id="f" style="max-width:620px;--gap:16px">
+    <label class="field"><span>Customer</span><input class="input" id="cs" placeholder="Search name or email…" autocomplete="off"><input type="hidden" name="user_id" id="uid"></label><div id="csr" class="stack" style="--gap:4px"></div>
+    <div class="grid grid-2"><label class="field"><span>Date</span><input class="input" type="date" id="date" value="${date}"></label><label class="field"><span>Time</span><select class="input" name="start_at" id="time"></select></label></div>
+    <label class="field"><span>Type</span><select class="input" name="type"><option value="private">Private training</option><option value="shared">Open training</option></select></label>
+    <label class="field"><span>Payment</span><select class="input" name="payment"><option value="checkout">Customer pays online in the app (hold ${30} min)</option><option value="manual">Paid offline (cash / bank transfer) — record payment</option><option value="complimentary">Complimentary (no charge)</option></select></label>
+    <label class="field"><span>Discount code (optional)</span><input class="input" name="code"></label>
+    <label class="field"><span>Internal notes</span><input class="input" name="notes"></label>
+    <button class="btn btn-gold">Create booking</button></form>`;
+  const fill = async () => { const a = await api('GET', `/api/availability?date=${$('#date').value}`); $('#time').innerHTML = a.slots.filter((s) => s.status === 'available').map((s) => `<option value="${s.start_at}" ${String(s.start_at) === q.start ? 'selected' : ''}>${s.time}</option>`).join('') || '<option value="">No free slots</option>'; };
+  $('#date').onchange = fill; fill();
+  let t; $('#cs').oninput = (e) => { clearTimeout(t); t = setTimeout(async () => {
+    const r = await api('GET', `/api/admin/customers?q=${encodeURIComponent(e.target.value)}`);
+    $('#csr').innerHTML = r.customers.slice(0, 6).map((c) => `<button type="button" class="btn btn-ghost btn-sm" style="justify-content:flex-start" data-u="${c.id}" data-n="${esc(c.first_name)} ${esc(c.last_name)}">${esc(c.first_name)} ${esc(c.last_name)} · <span class="muted">${esc(c.email)}</span></button>`).join('');
+    $('#csr').querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { $('#uid').value = b.dataset.u; $('#cs').value = b.dataset.n; $('#csr').innerHTML = ''; });
+  }, 200); };
+  $('#f').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
+    try { const d = formData(e.target); if (!d.user_id) throw new Error('Choose a customer'); const r = await api('POST', '/api/admin/bookings', { ...d, start_at: Number(d.start_at) }); toast(r.confirmed ? 'Booking confirmed' : 'Booking created — awaiting customer payment'); go(`/bookings/${r.reservation.id}`); } catch (err) { toastErr(err); }
+  }); };
+}
+
+// ------------------------------------------------------------------ customers
+async function customers(_, q) {
+  header('Customers');
+  view.innerHTML = `<form class="filters" id="f"><input class="input" name="q" value="${esc(q.q || '')}" placeholder="Search name, email or phone" style="min-width:300px"><select class="input" name="role"><option value="">All roles</option>${['customer', 'corporate_employee', 'corporate_admin', 'admin'].map((r) => `<option ${q.role === r ? 'selected' : ''} value="${r}">${r.replace('_', ' ')}</option>`).join('')}</select><button class="btn btn-ghost btn-sm">Search</button></form><div id="t"></div>`;
+  $('#f').onsubmit = (e) => { e.preventDefault(); go('/customers?' + new URLSearchParams(formData(e.target))); };
+  const r = await api('GET', `/api/admin/customers?q=${encodeURIComponent(q.q || '')}${q.role ? `&role=${q.role}` : ''}`);
+  $('#t').innerHTML = `<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Company</th><th class="r">Bookings</th><th class="r">Spent</th><th>Status</th><th>Joined</th></tr></thead><tbody>
+    ${r.customers.map((c) => `<tr class="clickable" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)} ${sampleBadge(c.is_sample)}</td><td>${esc(c.email)}${c.email_verified_at ? '' : ' <span class="badge badge-gold">unverified</span>'}</td><td>${esc(c.phone || '—')}</td><td class="muted">${esc(c.role.replace('_', ' '))}</td><td>${esc(c.company || '—')}</td><td class="r num">${c.bookings}</td><td class="r num">${eur(c.spent_cents)}</td><td>${statusB(c.status)}</td><td class="muted">${fmt.date(c.created_at)}</td></tr>`).join('')}</tbody></table></div>`;
+  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
+}
+async function customerDetail({ id }) {
+  header('Customer', `<a class="btn btn-ghost btn-sm" href="#/customers">${icon('back', 16)} All customers</a>`);
+  load();
+  const r = await api('GET', `/api/admin/customers/${id}`);
+  const c = r.customer;
+  view.innerHTML = `<div class="row wrap" style="gap:18px"><div class="avatar avatar-lg">${c.avatar_url ? `<img src="${esc(c.avatar_url)}" alt="">` : esc((c.first_name[0] + c.last_name[0]).toUpperCase())}</div>
+    <div class="grow"><h2 class="display" style="font-size:42px">${esc(c.first_name)} ${esc(c.last_name)}</h2><div class="muted">${esc(c.email)} · ${esc(c.phone || 'no phone')} · since ${fmt.date(c.created_at)}</div>
+    <div class="row" style="gap:6px;margin-top:8px">${statusB(c.status)}<span class="badge">${esc(c.role.replace('_', ' '))}</span>${c.email_verified ? '<span class="badge badge-ok">verified</span>' : '<span class="badge badge-gold">unverified</span>'}${r.corporate ? `<span class="badge">${esc(r.corporate.name)}</span>` : ''}</div></div>
+    <div class="row wrap" style="gap:8px"><a class="btn btn-gold btn-sm" href="#/bookings/new">New booking</a>${c.status === 'active' ? '<button class="btn btn-danger btn-sm" id="susp">Suspend</button>' : '<button class="btn btn-ghost btn-sm" id="unsusp">Reactivate</button>'}${c.email_verified ? '' : '<button class="btn btn-ghost btn-sm" id="ver">Mark email verified</button>'}</div></div>
+    <div class="grid" style="grid-template-columns:1.5fr 1fr;margin-top:24px;align-items:start">
+      <div class="stack">
+        <div class="card"><div class="card-head"><span class="panel-title">Booking history</span><a class="small gold" href="#/bookings?customer=${id}&from=2000-01-01&to=2100-01-01&status=all">Filter in bookings</a></div>
+          <div class="table-wrap" style="border:0"><table class="table"><tbody>${r.bookings.map((b) => `<tr class="clickable" data-href="#/bookings/${b.id}"><td>${fmt.dayShort(b.start_at)} ${b.time}</td><td>${typeB(b.type)}</td><td>${esc(b.reference)}</td><td>${statusB(b.my?.status || b.status)}</td><td class="r num">${b.my?.corporate_minutes ? 'corp.' : eur(b.my?.paid_cents || 0)}</td></tr>`).join('') || '<tr><td class="muted">No bookings.</td></tr>'}</tbody></table></div></div>
+        <div class="card"><span class="panel-title">Payment history</span><div class="table-wrap" style="border:0;margin-top:10px"><table class="table"><tbody>${r.payments.map((p) => `<tr><td>${esc(p.reference)} ${p.mode === 'test' ? '<span class="badge badge-test">test</span>' : ''}</td><td class="muted">${fmt.dateTime(p.paid_at || p.created_at)}</td><td>${statusB(p.status)}</td><td class="r num">${eur(p.amount_cents)}</td><td class="r num muted">${p.refunded_cents ? '−' + eur(p.refunded_cents) : ''}</td></tr>`).join('') || '<tr><td class="muted">No payments.</td></tr>'}</tbody></table></div></div>
+      </div>
+      <div class="stack">
+        <div class="card stack" style="--gap:12px"><span class="panel-title">Discounts</span>
+          <label class="row between" style="cursor:pointer"><span>Eligible for discount codes &amp; loyalty</span><span class="switch"><input type="checkbox" id="elig" ${c.discount_eligible ? 'checked' : ''}><i></i></span></label>
+          ${r.discounts.map((d) => `<div class="kv small"><span>${esc(d.code)} · ${d.kind === 'percent' ? d.value / 100 + '%' : eur(d.value)} · ${esc(d.source)}</span><span>${d.used} used${d.valid_until ? ` · until ${fmt.date(d.valid_until)}` : ''}</span></div>`).join('')}
+          <form class="input-group" id="pd"><input class="input" type="number" name="percent" min="1" max="100" placeholder="% off" required><input class="input" type="number" name="days" min="1" value="30" title="valid days"><button class="btn btn-ghost btn-sm">Issue code</button></form></div>
+        <div class="card"><span class="panel-title">Notifications</span>${r.notifications.map((n) => `<div class="kv small"><span>${esc(n.subject)}</span><span>${statusB(n.status)}</span></div>`).join('') || '<div class="muted small">None</div>'}</div>
+      </div></div>`;
+  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
+  const patch = async (body, msg) => { try { await api('PATCH', `/api/admin/customers/${id}`, body); toast(msg); customerDetail({ id }); } catch (err) { toastErr(err); } };
+  $('#susp') && ($('#susp').onclick = async () => { if (await confirmSheet({ title: 'Suspend this account?', body: 'The customer is logged out and cannot log in or book until reactivated. Existing bookings are not cancelled automatically.', confirm: 'Suspend', danger: true })) patch({ status: 'suspended' }, 'Account suspended'); });
+  $('#unsusp') && ($('#unsusp').onclick = () => patch({ status: 'active' }, 'Account reactivated'));
+  $('#ver') && ($('#ver').onclick = () => patch({ verify_email: true }, 'Email marked verified'));
+  $('#elig').onchange = (e) => patch({ discount_eligible: e.target.checked }, 'Discount eligibility updated');
+  $('#pd').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { const x = await api('POST', `/api/admin/customers/${id}/discount`, formData(e.target)); toast(`Code ${x.code} issued and emailed`); customerDetail({ id }); } catch (err) { toastErr(err); } }); };
+}
+
+// ------------------------------------------------------------------ finance
+async function finance(_, q) {
+  const period = q.period || 'day';
+  header('Finance', `<a class="btn btn-ghost btn-sm" href="/api/admin/transactions?format=csv">${icon('download', 16)} Export CSV</a>`);
+  load();
+  const [f, tx] = await Promise.all([api('GET', `/api/admin/finance?period=${period}`), api('GET', '/api/admin/transactions')]);
+  const T = f.totals;
+  const block = (title, t) => `<div class="card stat"><div class="label">${title}</div><div class="value">${eur(t.gross_cents, { round: true })}</div><div class="sub">${eur(t.net_cents)} excl. VAT · ${eur(t.vat_cents)} VAT</div></div>`;
+  view.innerHTML = `${f.test_mode_share ? `<div class="notice notice-test" style="margin-bottom:18px">${icon('info', 18)}<div>Figures include <b>${eur(f.test_mode_share)}</b> of test-mode and sample payments (no real money). They disappear from live reporting once sample data is removed and Stripe live keys are used.</div></div>` : ''}
+    <div class="grid grid-4">${block('Today', T.today)}${block('This week', T.week)}${block('This month', T.month)}${block('All time', T.all_time)}</div>
+    <div class="grid grid-4" style="margin-top:16px">${stat('Individual bookings (month)', eur(T.month.individual_cents, { round: true }))}${stat('Corporate (month)', eur(T.month.corporate_cents, { round: true }), `${f.open_invoices.n} open invoices · ${eur(f.open_invoices.total)}`)}${stat('Refunds (month)', eur(T.month.refunds_cents, { round: true }))}${stat('VAT collected (month)', eur(T.month.vat_cents, { round: true }))}</div>
+    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Gross revenue incl. VAT, net of refunds</span><div class="row" style="gap:6px">${['day', 'week', 'month'].map((p) => `<a class="chip ${p === period ? 'active' : ''}" href="#/finance?period=${p}" style="display:inline-flex;align-items:center">${p === 'day' ? 'Daily' : p === 'week' ? 'Weekly' : 'Monthly'}</a>`).join('')}</div></div><div class="chart" id="ch"></div>
+      <details style="margin-top:14px"><summary class="small gold" style="cursor:pointer">Table view</summary><div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Period</th><th class="r">Gross</th><th class="r">Excl. VAT</th><th class="r">VAT</th><th class="r">Individual</th><th class="r">Corporate</th><th class="r">Refunds</th></tr></thead><tbody>
+      ${f.series.slice().reverse().map((s) => `<tr><td>${esc(s.label)}</td><td class="r num">${eur(s.gross_cents)}</td><td class="r num">${eur(s.net_cents)}</td><td class="r num">${eur(s.vat_cents)}</td><td class="r num">${eur(s.individual_cents)}</td><td class="r num">${eur(s.corporate_cents)}</td><td class="r num">${eur(s.refunds_cents)}</td></tr>`).join('')}</tbody></table></div></details></div>
+    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Transactions</span></div><div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Reference</th><th>Date</th><th>Customer</th><th>Description</th><th>Status</th><th class="r">Gross</th><th class="r">Excl. VAT</th><th class="r">VAT</th><th class="r">Refunded</th></tr></thead><tbody>
+      ${tx.payments.slice(0, 150).map((p) => `<tr><td>${esc(p.reference)} ${p.mode === 'test' ? '<span class="badge badge-test">test</span>' : ''}${p.is_sample ? ' <span class="badge">sample</span>' : ''}</td><td class="muted">${fmt.dateTime(p.paid_at || p.created_at)}</td><td>${esc(`${p.first_name || ''} ${p.last_name || ''}`)}</td><td class="muted small">${esc(p.description || '')}</td><td>${statusB(p.status)}</td><td class="r num">${eur(p.amount_cents)}</td><td class="r num">${eur(p.net_cents)}</td><td class="r num">${eur(p.vat_cents)}</td><td class="r num">${p.refunded_cents ? eur(p.refunded_cents) : '—'}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Refunds</span></div>${tx.refunds.length ? `<div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Payment</th><th>Customer</th><th>Reason</th><th>Date</th><th>Status</th><th class="r">Amount</th><th></th></tr></thead><tbody>
+      ${tx.refunds.map((r) => `<tr><td>${esc(r.payment_reference)}</td><td>${esc(r.first_name || '')}</td><td>${esc(r.reason.replace('_', ' '))}</td><td class="muted">${fmt.dateTime(r.created_at)}</td><td>${statusB(r.status)}${r.error ? `<div class="tiny" style="color:var(--err)">${esc(r.error)}</div>` : ''}</td><td class="r num">${eur(r.amount_cents)}</td><td>${r.status === 'failed' ? `<button class="btn btn-text small" data-retry="${r.id}">Retry</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">No refunds.</div>'}</div>`;
+  const lab = (s) => (period === 'month' ? new Intl.DateTimeFormat('en-GB', { month: 'short' }).format(dateNoon(s.label + '-15')) : fmt.dom(dateNoon(s.label)));
+  barChart($('#ch'), f.series.map((s) => ({ label: lab(s), tipLabel: period === 'week' ? `Week of ${fmt.date(dateNoon(s.label))}` : period === 'month' ? s.label : fmt.day(dateNoon(s.label)), value: s.gross_cents, extra: `excl. VAT ${eur(s.net_cents)} · refunds ${eur(s.refunds_cents)}` })), { height: 260 });
+  view.querySelectorAll('[data-retry]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/refunds/${b.dataset.retry}/retry`, {}); finance(_, q); }));
+}
+
+// ------------------------------------------------------------------ discounts
+async function discounts() {
+  header('Discounts', `<button class="btn btn-gold btn-sm" id="new">${icon('plus', 16)} New code</button>`);
+  const r = await api('GET', '/api/admin/discounts');
+  const L = r.loyalty;
+  view.innerHTML = `<div class="card card-gold" style="margin-bottom:16px"><div class="card-head"><span class="panel-title">Loyalty rule</span>${L.enabled ? '<span class="badge badge-ok">Active</span>' : '<span class="badge">Off</span>'}</div>
+    <form class="row wrap" id="loy" style="gap:12px;align-items:flex-end">
+      <label class="row" style="gap:8px"><span class="switch"><input type="checkbox" name="enabled" ${L.enabled ? 'checked' : ''}><i></i></span>Enabled</label>
+      <label class="field"><span>Bookings required</span><input class="input" type="number" name="bookings_required" value="${L.bookings_required}" style="width:120px"></label>
+      <label class="field"><span>Within (days)</span><input class="input" type="number" name="window_days" value="${L.window_days}" style="width:110px"></label>
+      <label class="field"><span>Discount %</span><input class="input" type="number" name="discount_percent" value="${L.discount_percent}" style="width:110px"></label>
+      <label class="field"><span>Valid (days)</span><input class="input" type="number" name="validity_days" value="${L.validity_days}" style="width:110px"></label>
+      <label class="field"><span>Max uses</span><input class="input" type="number" name="max_uses" value="${L.max_uses}" style="width:100px"></label>
+      <label class="field"><span>Min. account age (days)</span><input class="input" type="number" name="min_account_age_days" value="${L.min_account_age_days}" style="width:150px"></label>
+      <button class="btn btn-ghost btn-sm">Save rule</button></form>
+    <p class="muted tiny" style="margin-bottom:0">When a customer reaches the threshold, a personal code (only valid on their account) is generated and emailed automatically. Customers can be excluded via their profile.</p></div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Code</th><th>Value</th><th>Type</th><th>For</th><th>Applies to</th><th>Valid until</th><th class="r">Used</th><th class="r">Given</th><th>Status</th><th></th></tr></thead><tbody>
+    ${r.discounts.map((d) => `<tr><td><b style="font-weight:500;letter-spacing:.08em">${esc(d.code)}</b><div class="muted tiny">${esc(d.description || '')}</div></td><td>${d.kind === 'percent' ? d.value / 100 + '%' : eur(d.value)}</td><td><span class="badge">${esc(d.visibility)}</span> <span class="muted tiny">${esc(d.source)}</span></td>
+      <td>${d.visibility === 'personal' ? esc(`${d.first_name || ''} ${d.last_name || ''}`) : d.visibility === 'corporate' ? esc(d.company || '') : 'Everyone'}</td><td>${esc(d.applies_to)}</td><td class="muted">${d.valid_until ? fmt.date(d.valid_until) : '—'}</td>
+      <td class="r num">${d.used}${d.max_uses ? ` / ${d.max_uses}` : ''}</td><td class="r num">${eur(d.discounted_cents)}</td><td>${d.active ? statusB('active') : '<span class="badge">inactive</span>'}</td>
+      <td>${d.source !== 'corporate' ? `<button class="btn btn-text small" data-toggle="${d.id}" data-a="${d.active ? 0 : 1}">${d.active ? 'Deactivate' : 'Activate'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#loy').onsubmit = (e) => { e.preventDefault(); const d = formData(e.target); for (const k of Object.keys(d)) if (k !== 'enabled') d[k] = Number(d[k]); busy(e.submitter, async () => { try { await api('PUT', '/api/admin/settings/loyalty', d); toast('Loyalty rule saved'); } catch (err) { toastErr(err); } }); };
+  view.querySelectorAll('[data-toggle]').forEach((b) => b.onclick = async () => { await api('PATCH', `/api/admin/discounts/${b.dataset.toggle}`, { active: b.dataset.a === '1' }).catch(toastErr); discounts(); });
+  $('#new').onclick = () => sheet(`<form class="stack" id="nf" style="--gap:14px"><h3 class="h3">New discount code</h3>
+    <label class="field"><span>Code</span><input class="input" name="code" required style="text-transform:uppercase" placeholder="SUMMER25"></label>
+    <div class="grid grid-2"><label class="field"><span>Kind</span><select class="input" name="kind"><option value="percent">Percentage</option><option value="fixed">Fixed amount (€)</option></select></label><label class="field"><span>Value</span><input class="input" type="number" step="0.01" name="value" required></label></div>
+    <div class="grid grid-2"><label class="field"><span>Visibility</span><select class="input" name="visibility" id="vis"><option value="public">Public</option><option value="personal">Personal (one customer)</option></select></label><label class="field"><span>Applies to</span><select class="input" name="applies_to"><option value="all">All sessions</option><option value="private">Private only</option><option value="shared">Open only</option></select></label></div>
+    <div id="custBox" class="hidden"><label class="field"><span>Customer (search)</span><input class="input" id="cq" placeholder="Name or email"></label><input type="hidden" name="assigned_user_id" id="cu"><div id="cr" class="stack" style="--gap:4px;margin-top:6px"></div></div>
+    <div class="grid grid-2"><label class="field"><span>Valid from</span><input class="input" type="date" name="valid_from"></label><label class="field"><span>Valid until</span><input class="input" type="date" name="valid_until"></label></div>
+    <div class="grid grid-2"><label class="field"><span>Max total uses</span><input class="input" type="number" name="max_uses"></label><label class="field"><span>Max uses per customer</span><input class="input" type="number" name="max_uses_per_user" value="1"></label></div>
+    <label class="field"><span>Description</span><input class="input" name="description"></label><button class="btn btn-gold">Create code</button></form>`, {
+    onMount: (el, close) => {
+      $('#vis', el).onchange = (e) => $('#custBox', el).classList.toggle('hidden', e.target.value !== 'personal');
+      $('#cq', el).oninput = async (e) => { const r2 = await api('GET', `/api/admin/customers?q=${encodeURIComponent(e.target.value)}`); $('#cr', el).innerHTML = r2.customers.slice(0, 5).map((c) => `<button type="button" class="btn btn-ghost btn-sm" data-u="${c.id}">${esc(c.first_name)} ${esc(c.last_name)} · ${esc(c.email)}</button>`).join(''); $('#cr', el).querySelectorAll('[data-u]').forEach((b) => b.onclick = () => { $('#cu', el).value = b.dataset.u; $('#cq', el).value = b.textContent; $('#cr', el).innerHTML = ''; }); };
+      $('#nf', el).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('POST', '/api/admin/discounts', formData(e.target)); close(); toast('Code created'); discounts(); } catch (err) { toastErr(err); } }); };
+    },
+  });
+}
+
+// ------------------------------------------------------------------ corporate
+async function corporate() {
+  header('Corporate', `<button class="btn btn-gold btn-sm" id="newAcc">${icon('plus', 16)} New corporate account</button>`);
+  load();
+  const [p, a] = await Promise.all([api('GET', '/api/admin/corporate/packages'), api('GET', '/api/admin/corporate/accounts')]);
+  view.innerHTML = `<div class="panel-title" style="margin-bottom:12px">Packages</div>
+    <div class="grid grid-3">${p.packages.map((x) => `<form class="card stack" data-pkg="${x.id}" style="--gap:10px"><div class="row between"><b style="letter-spacing:.3em;font-weight:500" class="gold">${esc(x.name.toUpperCase())}</b>${x.active ? statusB('active') : '<span class="badge">inactive</span>'}</div>
+      <div class="grid grid-2" style="gap:8px"><label class="field"><span>Monthly € (incl. VAT)</span><input class="input" name="monthly_price" type="number" step="0.01" value="${x.monthly_price_cents / 100}"></label><label class="field"><span>Hours / week</span><input class="input" name="hours_per_week" type="number" step="0.5" value="${x.hours_per_week}"></label>
+      <label class="field"><span>Reference €/hour</span><input class="input" name="reference_hourly" type="number" step="0.01" value="${x.reference_hourly_cents / 100}"></label><label class="field"><span>Employee discount %</span><input class="input" name="employee_discount_percent" type="number" value="${x.employee_discount_bp / 100}"></label></div>
+      <label class="field"><span>Description</span><input class="input" name="description" value="${esc(x.description || '')}"></label>
+      <div class="row between"><label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}><i></i></span>Active</label><button class="btn btn-ghost btn-sm">Save</button></div></form>`).join('')}</div>
+    <div class="panel-title" style="margin:30px 0 12px">Accounts</div>
+    <div class="table-wrap"><table class="table"><thead><tr><th>Company</th><th>Package</th><th>Employees</th><th>This week</th><th>Period ends</th><th>Renewal</th><th>Status</th></tr></thead><tbody>
+    ${a.accounts.map((x) => `<tr class="clickable" data-href="#/corporate/${x.id}"><td>${esc(x.name)} ${sampleBadge(x.is_sample)}<div class="muted tiny">${esc(x.billing_email)}</div></td><td>${esc(x.package_name)} · ${eur(x.monthly_price_cents, { round: true })}/mo</td><td>${x.employees}${x.invited ? ` <span class="muted">(+${x.invited} invited)</span>` : ''}</td><td>${hrs(x.balance.minutes_used)} / ${hrs(x.balance.minutes_allotted)}</td><td class="muted">${fmt.date(x.current_period_end)}</td><td>${x.auto_renew ? 'Auto' : 'Manual'}</td><td>${statusB(x.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No corporate accounts yet.</td></tr>'}</tbody></table></div>`;
+  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
+  view.querySelectorAll('[data-pkg]').forEach((f) => f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/packages/${f.dataset.pkg}`, formData(f)); toast('Package saved'); } catch (err) { toastErr(err); } }); });
+  $('#newAcc').onclick = () => sheet(`<form class="stack" id="nf" style="--gap:14px"><h3 class="h3">New corporate account</h3>
+    <label class="field"><span>Company name</span><input class="input" name="name" required></label><div class="grid grid-2"><label class="field"><span>VAT number</span><input class="input" name="vat_number"></label><label class="field"><span>Contact name</span><input class="input" name="contact_name"></label></div>
+    <label class="field"><span>Billing email</span><input class="input" type="email" name="billing_email" required></label>
+    <label class="field"><span>Package</span><select class="input" name="package_id">${p.packages.filter((x) => x.active).map((x) => `<option value="${x.id}">${esc(x.name)} — ${eur(x.monthly_price_cents, { round: true })}/month · ${x.hours_per_week} h/week</option>`).join('')}</select></label>
+    <label class="field"><span>Company administrator email (receives an invitation)</span><input class="input" type="email" name="admin_email"></label>
+    <p class="muted tiny" style="margin:0">The first monthly period starts today and its invoice is generated automatically.</p><button class="btn btn-gold">Create account</button></form>`, {
+    onMount: (el, close) => { $('#nf', el).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { const r = await api('POST', '/api/admin/corporate/accounts', formData(e.target)); close(); go(`/corporate/${r.id}`); } catch (err) { toastErr(err); } }); }; },
+  });
+}
+async function corporateDetail({ id }) {
+  header('Corporate account', `<a class="btn btn-ghost btn-sm" href="#/corporate">${icon('back', 16)} All accounts</a>`);
+  load();
+  const [s, p] = await Promise.all([api('GET', `/api/admin/corporate/accounts/${id}`), api('GET', '/api/admin/corporate/packages')]);
+  const a = s.account;
+  view.innerHTML = `<div class="row wrap between"><div><h2 class="display" style="font-size:44px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${eur(a.monthly_price_cents)}/month · ${a.hours_per_week} h/week${a.employee_code ? ` · employee code <b class="gold">${esc(a.employee_code)}</b>` : ''}</div></div>
+    <div class="row" style="gap:8px">${statusB(a.status)}<button class="btn btn-ghost btn-sm" id="renew">Renew period &amp; invoice</button></div></div>
+    <div class="grid grid-4" style="margin-top:20px">${stat('This week', `${hrs(s.balance.minutes_used)}`, `of ${hrs(s.balance.minutes_allotted)} used`)}${stat('Employees', s.employees.filter((e) => e.status === 'active').length, `${s.employees.filter((e) => e.status === 'invited').length} invited`)}${stat('Period ends', fmt.date(a.current_period_end), a.auto_renew ? 'auto-renews' : 'manual renewal')}${stat('Open invoices', s.invoices.filter((i) => i.status === 'open').length)}</div>
+    <div class="grid grid-2" style="margin-top:16px;align-items:start">
+      <div class="stack">
+        <form class="card stack" id="ed" style="--gap:12px"><span class="panel-title">Account</span>
+          <div class="grid grid-2"><label class="field"><span>Name</span><input class="input" name="name" value="${esc(a.name)}"></label><label class="field"><span>Billing email</span><input class="input" name="billing_email" value="${esc(a.billing_email)}"></label>
+          <label class="field"><span>VAT number</span><input class="input" name="vat_number" value="${esc(a.vat_number || '')}"></label><label class="field"><span>Contact</span><input class="input" name="contact_name" value="${esc(a.contact_name || '')}"></label>
+          <label class="field"><span>Package</span><select class="input" name="package_id">${p.packages.map((x) => `<option value="${x.id}" ${x.id === a.package_id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>Status</span><select class="input" name="status">${['active', 'paused', 'cancelled'].map((x) => `<option ${x === a.status ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+          <label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="auto_renew" ${a.auto_renew ? 'checked' : ''}><i></i></span>Auto-renew monthly</label><button class="btn btn-ghost btn-sm">Save</button></form>
+        <div class="card"><div class="card-head"><span class="panel-title">Employees</span></div>
+          <form class="input-group" id="inv"><input class="input" type="email" name="email" placeholder="employee@company.com" required><select class="input" name="role" style="max-width:150px"><option value="employee">Employee</option><option value="admin">Company admin</option></select><button class="btn btn-gold btn-sm">Invite</button></form>
+          <div class="list" style="margin-top:10px">${s.employees.map((e) => `<div class="list-row"><div class="grow"><div>${e.first_name ? esc(`${e.first_name} ${e.last_name}`) : esc(e.email)}</div><div class="muted tiny">${esc(e.email)} · ${e.role}</div></div>${statusB(e.status)}<button class="btn btn-text small" data-rm="${e.id}">Remove</button></div>`).join('') || '<div class="muted small">No employees.</div>'}</div></div>
+      </div>
+      <div class="stack">
+        <div class="card"><span class="panel-title">Invoices</span><div class="list" style="margin-top:8px">${s.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · ${eur(i.net_cents)} + VAT ${eur(i.vat_cents)}</div></div><b style="font-weight:500">${eur(i.amount_cents)}</b>${statusB(i.status)}
+          ${i.status === 'open' ? `<button class="btn btn-text small" data-inv="${i.id}" data-act="send">Email</button><button class="btn btn-text small" data-inv="${i.id}" data-act="paid">Mark paid</button><button class="btn btn-text small" data-inv="${i.id}" data-act="void">Void</button>` : ''}</div>`).join('') || '<div class="muted small">No invoices.</div>'}</div></div>
+        <div class="card"><span class="panel-title">Usage history</span><div class="list" style="margin-top:8px">${s.usage.map((u) => `<div class="list-row small"><div class="grow">${esc(u.first_name || '')} ${esc(u.last_name || '')} · ${esc(u.note || '')}<div class="muted tiny">${u.start_at ? fmt.dateTime(u.start_at) : ''} · week ${esc(u.week_start)}</div></div><span class="${u.minutes < 0 ? 'gold' : ''}">${u.minutes < 0 ? '+' : '−'}${hrs(Math.abs(u.minutes))}</span></div>`).join('') || '<div class="muted small">No usage.</div>'}</div></div>
+      </div></div>`;
+  $('#ed').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/accounts/${id}`, formData(e.target)); toast('Saved'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
+  $('#inv').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('POST', `/api/admin/corporate/accounts/${id}/invite`, formData(e.target)); toast('Invitation sent'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
+  $('#renew').onclick = async () => { if (await confirmSheet({ title: 'Renew this account?', body: 'Extends the period by one month and generates a new invoice.', confirm: 'Renew' })) { await api('POST', `/api/admin/corporate/accounts/${id}/renew`, {}).catch(toastErr); corporateDetail({ id }); } };
+  view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They lose access to company hours.', confirm: 'Remove', danger: true })) { await api('POST', `/api/admin/corporate/accounts/${id}/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); corporateDetail({ id }); } });
+  view.querySelectorAll('[data-inv]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/corporate/invoices/${b.dataset.inv}/${b.dataset.act}`, {}).catch(toastErr); toast('Done'); corporateDetail({ id }); }));
+}
+
+// ------------------------------------------------------------------ access
+async function accessPage() {
+  header('Access control');
+  const r = await api('GET', '/api/admin/access');
+  const pv = r.provider;
+  view.innerHTML = `<div class="grid grid-3">
+      ${stat('Lock provider', `<span style="font-size:26px">${esc(pv.label)}</span>`, pv.hardware_connected ? 'Connected' : 'Not connected — integration-ready')}
+      ${stat('Device endpoint', pv.verify_endpoint_ready ? 'Ready' : 'Off', pv.verify_endpoint_ready ? 'POST /api/access/verify with X-Device-Key' : 'Set ACCESS_DEVICE_KEY to enable')}
+      ${stat('Active & scheduled credentials', r.credentials.filter((c) => ['active', 'scheduled'].includes(c.state)).length, `entry ${r.settings.early_entry_minutes} min early · ${r.settings.grace_minutes} min grace`)}</div>
+    ${!pv.hardware_connected ? `<div class="notice" style="margin-top:16px">${icon('door', 18)}<div class="small">No physical door is controlled yet. Every confirmed booking already receives a unique, time-limited PIN and QR credential that is invalidated on cancellation. To connect hardware, choose a provider in Settings → Access and supply: ${pv.needs.length ? pv.needs.map((n) => `<code>${esc(n)}</code>`).join(', ') : 'a supported lock'} (see docs/INTEGRATIONS.md).</div></div>` : ''}
+    <div class="grid" style="grid-template-columns:1fr 2fr;margin-top:16px;align-items:start">
+      <form class="card stack" id="val" style="--gap:12px"><span class="panel-title">Validate a credential</span><p class="muted small" style="margin:0">Runs the exact door-side check (time window, revocation, booking status). Logged as an admin test — it does not open any door.</p>
+        <label class="field"><span>PIN</span><input class="input" name="pin" inputmode="numeric"></label><button class="btn btn-ghost btn-sm">Validate</button><div id="vr"></div></form>
+      <div class="card"><span class="panel-title">Credentials (upcoming &amp; last 24 h)</span><div class="table-wrap" style="border:0;margin-top:8px"><table class="table"><thead><tr><th>Customer</th><th>Booking</th><th>PIN</th><th>Window</th><th>State</th><th></th></tr></thead><tbody>
+        ${r.credentials.map((c) => `<tr><td>${esc(`${c.first_name || ''} ${c.last_name || ''}`)}</td><td><a href="#/bookings/${c.reservation_id}">${esc(c.reference)}</a></td><td class="num">${esc(c.pin)}</td><td class="muted">${fmt.dayShort(c.valid_from)} ${fmt.time(c.valid_from)}–${fmt.time(c.valid_until)}</td><td>${statusB(c.state)}</td><td>${["active","scheduled"].includes(c.state) ? `<button class="btn btn-text small" data-rev="${c.id}">Revoke</button>` : ''}</td></tr>`).join('') || '<tr><td class="muted">None</td></tr>'}</tbody></table></div></div></div>
+    <div class="card" style="margin-top:16px"><span class="panel-title">Access log</span><div class="table-wrap" style="border:0;margin-top:8px"><table class="table"><thead><tr><th>Time</th><th>Source</th><th>Method</th><th>Customer</th><th>Result</th><th>Reason</th></tr></thead><tbody>
+      ${r.events.map((e) => `<tr><td class="muted">${fmt.dateTime(e.at)}</td><td>${esc(e.source)}</td><td>${esc(e.method || '')}</td><td>${esc(`${e.first_name || ''} ${e.last_name || ''}`)}</td><td>${statusB(e.result)}</td><td class="muted">${esc(e.reason)}</td></tr>`).join('') || '<tr><td class="muted">No events.</td></tr>'}</tbody></table></div></div>`;
+  $('#val').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { const x = await api('POST', '/api/admin/access/validate', formData(e.target)); $('#vr').innerHTML = `${statusB(x.result)} <span class="muted small">${esc(x.reason)}</span>`; }); };
+  view.querySelectorAll('[data-rev]').forEach((b) => b.onclick = async () => { await api('POST', `/api/admin/access/${b.dataset.rev}/revoke`, {}); toast('Revoked'); accessPage(); });
+}
+
+// ------------------------------------------------------------------ notifications & messages
+async function notifications() {
+  header('Notifications', '<button class="btn btn-ghost btn-sm" id="rem">Run reminders now</button>');
+  const r = await api('GET', '/api/admin/notifications');
+  view.innerHTML = `${r.email_mode === 'log' ? `<div class="notice notice-gold" style="margin-bottom:16px">${icon('mail', 18)}<div>SMTP is not configured: emails are <b>stored, not sent</b> (status "logged"). Set <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code> and <code>MAIL_FROM</code> to deliver them.</div></div>` : ''}
+    <div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>To</th><th>Template</th><th>Subject</th><th>Status</th></tr></thead><tbody>
+    ${r.notifications.map((n) => `<tr class="clickable" data-n="${n.id}"><td class="muted">${fmt.dateTime(n.created_at)}</td><td>${esc(n.to_address || '')}</td><td><span class="badge">${esc(n.template)}</span></td><td>${esc(n.subject)}</td><td>${statusB(n.status)}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#rem').onclick = async () => { const x = await api('POST', '/api/admin/notifications/run-reminders', {}); toast(`${x.sent} reminder(s) queued`); };
+  view.querySelectorAll('[data-n]').forEach((tr) => tr.onclick = async () => {
+    const { notification: n } = await api('GET', `/api/admin/notifications/${tr.dataset.n}`);
+    const ov = document.createElement('div'); ov.className = 'overlay'; ov.innerHTML = `<div class="sheet" style="width:min(680px,100%)"><div class="row between"><b>${esc(n.subject)}</b><button class="icon-btn" data-x>${icon('close', 14)}</button></div><iframe sandbox="" style="width:100%;height:60vh;border:0;margin-top:14px;border-radius:12px;background:#080808"></iframe></div>`;
+    document.body.append(ov); ov.querySelector('iframe').srcdoc = n.body_html || esc(n.body_text);
+    ov.onclick = (e) => { if (e.target === ov || e.target.closest('[data-x]')) ov.remove(); };
+  });
+}
+async function messages() {
+  header('Messages');
+  const r = await api('GET', '/api/admin/messages');
+  view.innerHTML = r.messages.length ? `<div class="stack">${r.messages.map((m) => `<div class="card"><div class="row between"><div><b style="font-weight:500">${esc(m.name)}</b> <a class="muted small" href="mailto:${esc(m.email)}">${esc(m.email)}</a></div><div class="row" style="gap:8px"><span class="muted small">${fmt.dateTime(m.created_at)}</span>${m.handled ? '<span class="badge badge-ok">handled</span>' : `<button class="btn btn-ghost btn-sm" data-h="${m.id}">Mark handled</button>`}</div></div>${m.subject ? `<div class="gold small" style="margin-top:8px">${esc(m.subject)}</div>` : ''}<p style="white-space:pre-wrap;margin-bottom:0">${esc(m.message)}</p></div>`).join('')}</div>` : '<div class="empty">No messages from the contact form yet.</div>';
+  view.querySelectorAll('[data-h]').forEach((b) => b.onclick = async () => { await api('POST', `/api/admin/messages/${b.dataset.h}/handled`, {}); messages(); });
+}
+
+// ------------------------------------------------------------------ settings
+async function settings() {
+  header('Settings');
+  const { settings: S, system: sys } = await api('GET', '/api/admin/settings');
+  const num = (g, k, label, extra = '') => `<label class="field"><span>${label}</span><input class="input" type="number" name="${k}" value="${S[g][k]}" ${extra}></label>`;
+  const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  view.innerHTML = `<div class="card" style="margin-bottom:16px"><span class="panel-title">System status</span><div class="grid grid-4" style="margin-top:12px">
+      <div><div class="muted tiny">Payments</div><div>${sys.payment_provider === 'stripe' ? `Stripe (${sys.payment_mode})` : sys.payment_provider === 'test' ? '<span class="badge badge-test">Test mode</span>' : 'Disabled'}</div><div class="muted tiny">Webhook: ${sys.stripe_webhook_configured ? 'configured' : 'not configured'}</div></div>
+      <div><div class="muted tiny">Email</div><div>${sys.email_mode === 'smtp' ? 'SMTP delivery' : 'Stored only (SMTP not set)'}</div></div>
+      <div><div class="muted tiny">Door access</div><div>${esc(sys.access.label)}</div></div><div><div class="muted tiny">App URL · timezone</div><div class="small">${esc(sys.app_url)} · ${esc(sys.timezone)}</div></div></div></div>
+    <div class="settings-grid">
+      <form class="card stack" data-g="pricing" style="--gap:12px"><span class="panel-title">Pricing &amp; VAT</span>
+        <label class="field"><span>Hourly price incl. VAT (€)</span><input class="input" type="number" step="0.01" data-cents="hourly_price_cents" value="${S.pricing.hourly_price_cents / 100}"></label>
+        <label class="field"><span>VAT rate (%)</span><input class="input" type="number" step="0.01" data-bp="vat_rate_bp" value="${S.pricing.vat_rate_bp / 100}"></label>
+        <p class="muted tiny" style="margin:0">Changes apply to new bookings. Existing reservations keep the price and VAT rate they were booked with.</p><button class="btn btn-gold btn-sm">Save pricing</button></form>
+      <form class="card stack" data-g="booking" style="--gap:12px"><span class="panel-title">Booking rules</span><div class="grid grid-2">
+        ${num('booking', 'duration_minutes', 'Session duration (min)')}${num('booking', 'slot_interval_minutes', 'Slot interval (min)')}${num('booking', 'max_participants', 'Max participants (open)')}${num('booking', 'horizon_days', 'Book ahead (days)')}${num('booking', 'min_notice_minutes', 'Minimum notice (min)')}${num('booking', 'payment_hold_minutes', 'Payment hold (min, ≥30)')}${num('booking', 'shared_join_cutoff_minutes', 'Join cut-off before start (min)')}</div><button class="btn btn-gold btn-sm">Save rules</button></form>
+      <form class="card stack" data-g="opening_hours" style="--gap:6px"><span class="panel-title">Opening hours</span>${days.map((d) => `<div class="hours-row"><span class="small" style="text-transform:capitalize">${d}</span><input class="input" type="time" name="${d}.open" value="${S.opening_hours[d].open}"><input class="input" type="time" name="${d}.close" value="${S.opening_hours[d].close}"><label class="row tiny" style="gap:6px"><input type="checkbox" name="${d}.closed" ${S.opening_hours[d].closed ? 'checked' : ''}>Closed</label></div>`).join('')}<button class="btn btn-gold btn-sm">Save hours</button></form>
+      <form class="card stack" data-g="cancellation" style="--gap:12px"><span class="panel-title">Cancellation &amp; refunds</span><div class="grid grid-2">
+        ${num('cancellation', 'full_refund_hours', 'Full refund if ≥ hours before')}${num('cancellation', 'partial_refund_hours', 'Partial refund if ≥ hours before')}${num('cancellation', 'partial_refund_percent', 'Partial refund %')}${num('cancellation', 'corporate_restore_hours', 'Company hours restored if ≥ hours')}</div><button class="btn btn-gold btn-sm">Save policy</button></form>
+      <form class="card stack" data-g="access" style="--gap:12px"><span class="panel-title">Access</span><div class="grid grid-2">
+        ${num('access', 'early_entry_minutes', 'Early entry (min)')}${num('access', 'grace_minutes', 'Grace after end (min)')}${num('access', 'pin_length', 'PIN length')}<label class="field"><span>Door ID</span><input class="input" name="door_id" value="${esc(S.access.door_id)}"></label></div>
+        <label class="field"><span>Lock provider</span><select class="input" name="provider">${['none', 'nuki', 'salto_ks', 'igloohome', 'custom_webhook'].map((p) => `<option ${S.access.provider === p ? 'selected' : ''} value="${p}">${p}</option>`).join('')}</select></label><button class="btn btn-gold btn-sm">Save access</button></form>
+      <form class="card stack" data-g="notifications" style="--gap:12px"><span class="panel-title">Notifications</span>${num('notifications', 'reminder_hours_before', 'Reminder (hours before)')}
+        <label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="email_enabled" ${S.notifications.email_enabled ? 'checked' : ''}><i></i></span>Email notifications</label>
+        <label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="push_enabled" ${S.notifications.push_enabled ? 'checked' : ''}><i></i></span>Push notifications (requires VAPID setup)</label><button class="btn btn-gold btn-sm">Save</button></form>
+      <form class="card stack" data-g="business" style="--gap:12px"><span class="panel-title">Business details</span>${Object.keys(S.business).map((k) => `<label class="field"><span>${k.replace('_', ' ')}</span><input class="input" name="${k}" value="${esc(S.business[k])}"></label>`).join('')}<button class="btn btn-gold btn-sm">Save</button></form>
+      <div class="card stack" style="--gap:12px"><span class="panel-title">Sample data</span><p class="muted small" style="margin:0">Sample customers, bookings and payments are flagged "sample". Remove them before going live.</p><button class="btn btn-danger btn-sm" id="clr">Remove all sample data</button></div>
+    </div>
+    <p class="muted small" style="margin-top:16px">Corporate packages are managed under <a class="gold" href="#/corporate">Corporate</a>; discount and loyalty rules under <a class="gold" href="#/discounts">Discounts</a>.</p>`;
+  view.querySelectorAll('form[data-g]').forEach((f) => f.onsubmit = (e) => {
+    e.preventDefault();
+    const g = f.dataset.g; const body = {};
+    for (const el of f.elements) {
+      if (el.dataset.cents) body[el.dataset.cents] = Math.round(Number(el.value) * 100);
+      else if (el.dataset.bp) body[el.dataset.bp] = Math.round(Number(el.value) * 100);
+      else if (el.name) {
+        const val = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+        if (el.name.includes('.')) { const [a, b] = el.name.split('.'); (body[a] ||= {})[b] = val; } else body[el.name] = val;
+      }
+    }
+    busy(e.submitter, async () => { try { await api('PUT', `/api/admin/settings/${g}`, body); toast('Settings saved'); } catch (err) { toastErr(err); } });
+  });
+  $('#clr').onclick = async () => { if (await confirmSheet({ title: 'Remove sample data?', body: 'Deletes all sample customers, their bookings, payments and the sample corporate account. Real data is untouched.', confirm: 'Remove', danger: true })) { await api('POST', '/api/admin-tools/clear-sample', {}); toast('Sample data removed'); } };
+}
+
+// ------------------------------------------------------------------ boot
+const r = await api('GET', '/api/auth/me').catch(() => ({}));
+me = r.user;
+if (!me || !(r.permissions || []).includes('admin.access')) loginScreen();
+else {
+  cfg = await api('GET', '/api/public/config');
+  void cfg;
+  const routes = [
+    ['/', overview], ['/calendar', calendar], ['/bookings', bookings], ['/bookings/new', newBooking], ['/bookings/:id', bookingDetail],
+    ['/customers', customers], ['/customers/:id', customerDetail], ['/finance', finance], ['/discounts', discounts],
+    ['/corporate', corporate], ['/corporate/:id', corporateDetail], ['/access', accessPage], ['/notifications', notifications], ['/messages', messages], ['/settings', settings],
+  ].map(([p, h]) => [p, async (...a) => { try { await h(...a); } catch (err) { view.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`; } }]);
+  router(routes, renderSide)();
+}

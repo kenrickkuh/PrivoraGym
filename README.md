@@ -1,0 +1,97 @@
+# PRIVORA
+
+**YOUR SPACE. YOUR SESSION. YOUR PERFORMANCE.**
+
+A complete platform for a self-service private fitness club: a public website, an installable mobile web app (PWA) for customers, and a secure administrator dashboard. It covers the whole flow from registration to payment to a digital door credential.
+
+## Quick start
+
+```bash
+npm install
+npm start            # http://localhost:3000
+npm test             # end-to-end API tests (isolated temp database)
+```
+
+| Area | URL |
+|---|---|
+| Website | `/` |
+| Customer app (PWA) | `/app/` |
+| Administrator dashboard | `/admin/` |
+
+On first start the server creates:
+- An administrator account. The defaults are `admin@privora.be` / `PrivoraAdmin!2026`; override them with `ADMIN_EMAIL` and `ADMIN_PASSWORD` and change the password after first login.
+- Default business settings: €40/hour incl. VAT, 21% VAT, 60-minute sessions, opening hours, cancellation policy, loyalty rule, plus the Bronze, Platinum and Elite corporate packages and the public code `WELCOME10`.
+- **Sample data** (when `SAMPLE_DATA` is not `false`): six sample customers (`…@sample.privora.be`, password `SamplePass2026`), three weeks of bookings, open sessions you can join, and the sample corporate account "Northbay Advisory (sample)". Everything is flagged as sample in the database and the admin UI. To remove it, use **Admin → Settings → Remove all sample data** or run `npm run clear-sample`.
+
+## What runs now and what still needs credentials or hardware
+
+| Capability | Status |
+|---|---|
+| Accounts, roles, email verification, password reset | ✅ Working |
+| Booking calendar, private/open sessions, price splitting, double-booking prevention | ✅ Working, validated server-side |
+| Discount codes, loyalty rewards, corporate credits | ✅ Working |
+| Admin: bookings, customers, finance, discounts, corporate, settings | ✅ Working |
+| Access credentials (PIN and QR, time-limited, revoked on cancellation) | ✅ Issued and validated by the server |
+| PWA install (manifest, icons, splash screens, service worker) | ✅ Working; HTTPS required outside localhost |
+| **Payments** | ⚠️ **TEST MODE** until you set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. Real Stripe Checkout is already implemented; see `docs/INTEGRATIONS.md`. |
+| **Email delivery** | ⚠️ Emails are stored and visible under Admin → Notifications until you set `SMTP_*` |
+| **Physical door lock** | ⚠️ Integration-ready. No lock is connected yet, and the UI says so. |
+| Push notifications | Prepared: service-worker handler and subscription storage. Sending needs VAPID keys. |
+
+Test mode is never presented as a real payment. The checkout screen, the receipts and every transaction record are labelled "TEST MODE — no money charged". Test payments are refused in production unless `ALLOW_TEST_PAYMENTS=true`.
+
+## Booking rules (server-side)
+
+- **Private session:** the customer pays the full slot price and the slot is removed from availability. A private session cannot be joined.
+- **Open session:** the host pays the full price, so a session is never confirmed underpaid. Each person who joins pays `price ÷ participants` (€20, €13.33, €10). Once the joiner's payment succeeds, earlier participants are refunded the difference automatically, so everyone ends up paying an equal share. Rounding cents go to the earliest participants, so shares always add up exactly to the slot price. Refunds can never take the total collected below the slot price minus any discounts. If a participant leaves, the others are never charged more.
+- **Capacity and races:** every check-and-write runs inside one serialised SQLite transaction (`BEGIN IMMEDIATE`). A partial unique index also guarantees one active reservation per slot. The test suite fires two simultaneous requests for the last place and asserts exactly one succeeds.
+- **Payment holds:** a slot or place is held while the customer pays, for 30 minutes by default. Expired holds are released every minute. If a payment arrives after its hold expired, the place is reinstated when it is still free; otherwise the payment is refunded in full.
+- **Cancellation:** full refund ≥ 24 h before the session, 50% ≥ 6 h before (both configurable). Corporate hours are restored ≥ 24 h before. Cancelling revokes the access credential immediately.
+- **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked.
+
+## Architecture
+
+```
+server/
+  index.js            Express app, security headers, CSRF origin check, webhook, background jobs
+  db.js               SQLite schema (node:sqlite) and transaction helper
+  seed.js             Roles, defaults, packages, admin, flagged sample data
+  lib/booking.js      Booking engine: slots, quotes, create/join, confirm, rebalance, cancel, expiry, loyalty, reminders
+  lib/payments.js     Stripe Checkout (REST), webhook signature check, refunds, test sandbox
+  lib/discounts.js    Code validation (personal/public/corporate, limits, expiry)
+  lib/corporate.js    Memberships, weekly balances, debits/credits, invoices, renewals
+  lib/access.js       Credentials, door-side validation, lock-provider adapters
+  lib/notify.js       Branded email templates, SMTP or stored log
+  lib/settings.js     Validated, DB-stored business settings
+  lib/auth.js         scrypt passwords, sessions, roles and permissions, one-time tokens, rate limits
+  routes/             auth, customer, admin APIs
+public/
+  index.html          Website
+  app/                Customer PWA (mobile-first, bottom navigation)
+  admin/              Administrator dashboard
+  assets/             Design system CSS + ES-module JS (no build step)
+  manifest.webmanifest, sw.js, icons/
+tests/api.test.js     End-to-end journey and edge-case tests
+```
+
+**Data model:** users, customer_profiles, roles, role_permissions, sessions, auth_tokens, settings, reservations, reservation_participants, payments, refunds, discount_codes, discount_usages, loyalty_awards, corporate_packages, corporate_accounts, corporate_employees, package_balances, corporate_usage, corporate_invoices, access_credentials, access_events, notifications, push_subscriptions, contact_messages, audit_log.
+
+**Security:**
+- Passwords are hashed with scrypt.
+- Sessions use HTTP-only SameSite cookies (with the `Secure` flag in production).
+- Permissions are checked per role on every admin route.
+- Customers can only read their own bookings, payments and credentials, and see only the first names of co-participants.
+- State-changing requests require same-origin JSON.
+- Login, registration and booking endpoints are rate-limited.
+- The Content-Security-Policy contains no inline scripts.
+- Uploaded images are checked by file signature.
+- Every admin action is written to the audit log.
+
+## Deployment (www.privora.be)
+
+1. Build and run the Docker image, or run `npm start` under a process manager. Persist the `/data` volume, which holds the SQLite database and uploads.
+2. Put it behind an HTTPS reverse proxy (Caddy, nginx or a managed platform) for `www.privora.be`. HTTPS is required for PWA installation and secure cookies.
+3. Set `APP_URL=https://www.privora.be`, `NODE_ENV=production`, `SAMPLE_DATA=false` and the credentials from `.env.example`.
+4. Configure Stripe and SMTP, and later the door hardware, as described in `docs/INTEGRATIONS.md`.
+
+SQLite in WAL mode is enough for a single club. The data-access layer is plain SQL, so it can be moved to PostgreSQL when Privora runs several locations.

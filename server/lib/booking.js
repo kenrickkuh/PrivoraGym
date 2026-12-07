@@ -1,0 +1,644 @@
+'use strict';
+/**
+ * PRIVORA booking engine. Every price and availability decision is made here, server-side.
+ *
+ * Shared ("open") sessions — cost-sharing model
+ *  - The slot price (e.g. €40) is always fully covered, so a session is never confirmed underpaid.
+ *  - The host pays the full price when opening the session.
+ *  - A joiner pays price / (participants incl. them), e.g. 2nd person €20, 3rd €13.33, 4th €10.
+ *  - When a joiner's payment succeeds, earlier participants are automatically refunded the difference,
+ *    so everyone ends up paying an equal share. Refunds never let the total collected drop below the
+ *    slot price (minus granted discounts).
+ *  - If a participant cancels, the remaining participants are never charged more.
+ */
+const { get, all, run, insert, tx, audit } = require('../db');
+const { getSetting, slotPriceCents } = require('./settings');
+const {
+  fail, localToUtc, localDate, localTime, weekdayOf, hm, isDateStr, splitCents, vatSplit, reference, fmtDateTime, addDays,
+} = require('./util');
+const discounts = require('./discounts');
+const payments = require('./payments');
+const access = require('./access');
+const corporate = require('./corporate');
+const { notifyLater } = require('./notify');
+
+const ACTIVE = "('pending','confirmed')";
+
+// ------------------------------------------------------------------ slots
+function daySlots(dateStr) {
+  const hours = getSetting('opening_hours')[weekdayOf(dateStr)];
+  const b = getSetting('booking');
+  if (!hours || hours.closed) return [];
+  const out = [];
+  for (let m = hm(hours.open); m + b.duration_minutes <= hm(hours.close); m += b.slot_interval_minutes) {
+    const start = localToUtc(dateStr, m);
+    out.push({ start_at: start, end_at: start + b.duration_minutes * 60000, time: localTime(start) });
+  }
+  return out;
+}
+
+function overlapping(start, end) {
+  return all(`SELECT * FROM reservations WHERE status IN ${ACTIVE} AND start_at < ? AND end_at > ?`, end, start);
+}
+function activeCount(reservationId) {
+  return get(`SELECT COUNT(*) n FROM reservation_participants WHERE reservation_id=? AND status IN ${ACTIVE}`, reservationId).n;
+}
+function confirmedCount(reservationId) {
+  return get("SELECT COUNT(*) n FROM reservation_participants WHERE reservation_id=? AND status='confirmed'", reservationId).n;
+}
+
+/** Availability for a business date, personalised for the user (if any). */
+function getAvailability(dateStr, userId) {
+  if (!isDateStr(dateStr)) fail(400, 'Invalid date');
+  const b = getSetting('booking');
+  const price = slotPriceCents();
+  const vatBp = getSetting('pricing').vat_rate_bp;
+  const now = Date.now();
+  const horizonEnd = now + b.horizon_days * 864e5;
+  const slots = daySlots(dateStr);
+  if (!slots.length) return { date: dateStr, closed: true, slots: [], price_cents: price, vat_rate_bp: vatBp };
+  const dayStart = slots[0].start_at; const dayEnd = slots[slots.length - 1].end_at;
+  const res = all(`SELECT r.*, (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ${ACTIVE}) n
+    FROM reservations r WHERE r.status IN ${ACTIVE} AND r.start_at < ? AND r.end_at > ?`, dayEnd, dayStart);
+  const mine = userId ? new Set(all(`SELECT reservation_id FROM reservation_participants WHERE user_id=? AND status IN ${ACTIVE}`, userId).map((r) => r.reservation_id)) : new Set();
+
+  return {
+    date: dateStr, closed: false, price_cents: price, vat_rate_bp: vatBp, duration_minutes: b.duration_minutes,
+    max_participants: b.max_participants,
+    slots: slots.map((s) => {
+      const r = res.find((x) => x.start_at < s.end_at && x.end_at > s.start_at);
+      const base = { ...s, price_cents: price };
+      if (s.start_at <= now + b.min_notice_minutes * 60000) {
+        if (r && mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type };
+        return { ...base, status: 'past' };
+      }
+      if (s.start_at > horizonEnd) return { ...base, status: 'unavailable' };
+      if (!r) return { ...base, status: 'available' };
+      if (mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type, participants: r.n, capacity: r.capacity };
+      if (r.type !== 'shared') return { ...base, status: 'booked', type: r.type };
+      if (r.status !== 'confirmed') return { ...base, status: 'booked', type: 'shared' }; // host still paying
+      if (r.n >= r.capacity) return { ...base, status: 'full', type: 'shared', participants: r.n, capacity: r.capacity };
+      if (s.start_at - b.shared_join_cutoff_minutes * 60000 <= now) return { ...base, status: 'booked', type: 'shared' };
+      const shares = splitCents(r.price_cents, r.n + 1);
+      return {
+        ...base, status: 'joinable', type: 'shared', reservation_id: r.id, participants: r.n, capacity: r.capacity,
+        spaces_left: r.capacity - r.n, join_price_cents: shares[r.n], price_cents: r.price_cents,
+      };
+    }),
+  };
+}
+
+/** Upcoming open sessions anyone can join. */
+function openSessions(userId, days = 14) {
+  const now = Date.now();
+  const b = getSetting('booking');
+  return all(`SELECT r.*, (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ${ACTIVE}) n
+      FROM reservations r WHERE r.type='shared' AND r.status='confirmed' AND r.start_at > ? AND r.start_at < ? ORDER BY r.start_at`,
+  now + b.shared_join_cutoff_minutes * 60000, now + days * 864e5)
+    .filter((r) => r.n < r.capacity)
+    .map((r) => {
+      const isMine = userId ? !!get(`SELECT 1 FROM reservation_participants WHERE reservation_id=? AND user_id=? AND status IN ${ACTIVE}`, r.id, userId) : false;
+      return {
+        reservation_id: r.id, start_at: r.start_at, end_at: r.end_at, date: localDate(r.start_at), time: localTime(r.start_at),
+        participants: r.n, capacity: r.capacity, spaces_left: r.capacity - r.n, price_cents: r.price_cents,
+        join_price_cents: splitCents(r.price_cents, r.n + 1)[r.n], mine: isMine,
+      };
+    });
+}
+
+// ------------------------------------------------------------------ validation helpers
+function assertBookableSlot(startAt) {
+  const b = getSetting('booking');
+  const now = Date.now();
+  if (!Number.isFinite(startAt)) fail(400, 'Invalid start time');
+  const date = localDate(startAt);
+  const slot = daySlots(date).find((s) => s.start_at === startAt);
+  if (!slot) fail(400, 'This time is outside opening hours or not on the booking grid', 'invalid_slot');
+  if (startAt <= now + b.min_notice_minutes * 60000) fail(400, 'This time slot has already started or is too soon', 'slot_past');
+  if (startAt > now + b.horizon_days * 864e5) fail(400, `Bookings can be made up to ${b.horizon_days} days ahead`, 'slot_horizon');
+  return slot;
+}
+function assertUserCanBook(user) {
+  if (!user) fail(401, 'Please log in');
+  if (user.status !== 'active') fail(403, 'Your account is suspended. Please contact Privora.', 'suspended');
+  if (!user.email_verified_at) fail(403, 'Please verify your email address before booking', 'email_unverified');
+}
+function assertNoPersonalClash(userId, start, end, exceptReservation) {
+  const clash = get(`SELECT r.reference FROM reservation_participants p JOIN reservations r ON r.id=p.reservation_id
+    WHERE p.user_id=? AND p.status IN ${ACTIVE} AND r.status IN ${ACTIVE} AND r.start_at < ? AND r.end_at > ? AND r.id != ?`, userId, end, start, exceptReservation || 0);
+  if (clash) fail(409, `You already have a booking at this time (${clash.reference})`, 'personal_clash');
+}
+
+// ------------------------------------------------------------------ quote
+/**
+ * Price breakdown for creating or joining a session. Pure read: used for display AND recomputed
+ * inside the booking transaction, so the customer always pays exactly what the server calculates.
+ */
+function quote(user, { start_at, type, reservation_id, code, use_corporate }) {
+  const vatBp = getSetting('pricing').vat_rate_bp;
+  let gross; let participantsAfter = 1; let res = null; let mode;
+  if (reservation_id) {
+    mode = 'join';
+    res = get('SELECT * FROM reservations WHERE id=?', reservation_id);
+    if (!res || res.type !== 'shared') fail(404, 'Open session not found');
+    const n = activeCount(res.id);
+    participantsAfter = n + 1;
+    gross = splitCents(res.price_cents, participantsAfter)[n];
+    type = 'shared';
+  } else {
+    mode = 'create';
+    if (!['private', 'shared'].includes(type)) fail(400, 'Choose private or shared training');
+    gross = slotPriceCents();
+  }
+  const result = {
+    mode, type, slot_price_cents: res ? res.price_cents : slotPriceCents(), participants_after: participantsAfter,
+    capacity: res ? res.capacity : (type === 'shared' ? getSetting('booking').max_participants : 1),
+    share_cents: gross, discount_cents: 0, discount: null, corporate: null, vat_rate_bp: vatBp,
+  };
+  if (type === 'shared') {
+    const cap = result.capacity;
+    result.share_examples = Array.from({ length: cap }, (_, i) => ({ participants: i + 1, per_person_cents: Math.floor(result.slot_price_cents / (i + 1)) }));
+  }
+  if (use_corporate) {
+    if (type !== 'private') fail(400, 'Company hours can be used for private sessions. For open sessions use your company discount code.');
+    const m = corporate.membershipFor(user.id);
+    if (!m || m.status !== 'active') fail(403, 'You have no active company package', 'no_corporate');
+    const minutes = getSetting('booking').duration_minutes;
+    const bal = corporate.balance(m.id, localDate(start_at || Date.now()));
+    result.corporate = { account_id: m.id, company: m.name, package: m.package_name, minutes_required: minutes, minutes_available: bal.minutes_available, week_start: bal.week_start, sufficient: bal.minutes_available >= minutes };
+    result.total_cents = 0;
+  } else {
+    if (code) {
+      const c = discounts.validateCode(code, { userId: user.id, type });
+      result.discount_cents = discounts.computeDiscount(c, gross);
+      result.discount = discounts.publicCode(c);
+    }
+    result.total_cents = gross - result.discount_cents;
+  }
+  const v = vatSplit(result.total_cents, vatBp);
+  result.vat_cents = v.vat; result.net_cents = v.net;
+  if (type === 'shared' && mode === 'create') {
+    result.note = 'You pay the full session price now. Each time someone joins, the price is split equally and the difference is refunded to you automatically.';
+  } else if (mode === 'join') {
+    result.note = `The session price is split between ${participantsAfter} people. Earlier participants are refunded the difference automatically.`;
+  }
+  return result;
+}
+
+// ------------------------------------------------------------------ create / join
+function sessionLabel(r) {
+  return `${r.type === 'private' ? 'Private training' : 'Open training'} · ${fmtDateTime(r.start_at)}`;
+}
+
+/**
+ * Creates a reservation (private or shared) and the host's participation.
+ * opts.adminPayment: 'checkout' | 'manual' | 'complimentary' (admin-created bookings only)
+ */
+async function createBooking(user, input, opts = {}) {
+  const startAt = Number(input.start_at);
+  const type = input.type;
+  if (!opts.admin) assertUserCanBook(user);
+  const pending = tx(() => {
+    const slot = assertBookableSlot(startAt);
+    const clash = overlapping(slot.start_at, slot.end_at);
+    if (clash.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
+    assertNoPersonalClash(user.id, slot.start_at, slot.end_at);
+    const q = quote(user, { start_at: startAt, type, code: opts.complimentary ? null : input.code, use_corporate: input.use_corporate });
+    if (q.corporate && !q.corporate.sufficient) fail(409, `Not enough company hours left this week (${(q.corporate.minutes_available / 60).toFixed(1)} h available).`, 'corporate_balance');
+    const b = getSetting('booking');
+    const now = Date.now();
+    const vatBp = getSetting('pricing').vat_rate_bp;
+    const resId = insert(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, created_by, source, notes, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('PRV'), type, 'pending', slot.start_at, slot.end_at,
+    type === 'shared' ? b.max_participants : 1, q.slot_price_cents, vatBp, opts.actorId || user.id,
+    opts.admin ? 'admin' : (q.corporate ? 'corporate' : 'customer'), opts.notes || null, now, now);
+    let discount = q.discount_cents; let due = q.total_cents;
+    if (opts.complimentary) { discount = q.share_cents; due = 0; }
+    const partId = insert(`INSERT INTO reservation_participants (reservation_id, user_id, status, is_host, share_cents, discount_code_id, discount_cents, amount_due_cents, paid_cents, corporate_account_id, corporate_minutes, hold_expires_at, joined_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, resId, user.id, 'pending', 1, q.share_cents, q.discount?.id || null, discount, due, 0,
+    q.corporate?.account_id || null, q.corporate ? q.corporate.minutes_required : 0, now + b.payment_hold_minutes * 60000, now);
+    if (q.discount) discounts.reserveUsage(q.discount.id, user.id, partId, q.discount_cents);
+    if (q.corporate) corporate.debit(q.corporate.account_id, user.id, resId, slot.start_at, q.corporate.minutes_required);
+    return finishParticipantSetup(user, resId, partId, due, discount, opts);
+  });
+  return afterSetup(user, pending);
+}
+
+async function joinShared(user, reservationId, input = {}) {
+  assertUserCanBook(user);
+  const pending = tx(() => {
+    const r = get('SELECT * FROM reservations WHERE id=?', Number(reservationId));
+    if (!r || r.type !== 'shared') fail(404, 'Open session not found');
+    if (r.status !== 'confirmed') fail(409, 'This session is not open for joining', 'not_joinable');
+    const b = getSetting('booking');
+    if (r.start_at - b.shared_join_cutoff_minutes * 60000 <= Date.now()) fail(409, 'This session has already started and can no longer be joined', 'join_closed');
+    // Capacity check + insert happen in one serialized transaction: the last space cannot be taken twice.
+    const n = activeCount(r.id);
+    if (n >= r.capacity) fail(409, 'This session is full', 'session_full');
+    if (get(`SELECT 1 FROM reservation_participants WHERE reservation_id=? AND user_id=? AND status IN ${ACTIVE}`, r.id, user.id)) fail(409, 'You are already part of this session', 'already_joined');
+    assertNoPersonalClash(user.id, r.start_at, r.end_at, r.id);
+    const q = quote(user, { reservation_id: r.id, code: input.code });
+    const now = Date.now();
+    const partId = insert(`INSERT INTO reservation_participants (reservation_id, user_id, status, is_host, share_cents, discount_code_id, discount_cents, amount_due_cents, paid_cents, hold_expires_at, joined_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`, r.id, user.id, 'pending', 0, q.share_cents, q.discount?.id || null, q.discount_cents, q.total_cents, 0, now + b.payment_hold_minutes * 60000, now);
+    if (q.discount) discounts.reserveUsage(q.discount.id, user.id, partId, q.discount_cents);
+    return finishParticipantSetup(user, r.id, partId, q.total_cents, q.discount_cents, {});
+  });
+  return afterSetup(user, pending);
+}
+
+/** Inside tx: either confirm immediately (nothing to pay) or create the pending payment. */
+function finishParticipantSetup(user, resId, partId, due, discount, opts) {
+  const r = get('SELECT * FROM reservations WHERE id=?', resId);
+  if (due === 0) {
+    const effects = confirmParticipant(partId, null);
+    return { reservation_id: resId, participant_id: partId, confirmed: true, effects };
+  }
+  if (opts.adminPayment === 'manual') {
+    const p = payments.createPaymentRecord({ userId: user.id, reservationId: resId, participantId: partId, amountCents: due, vatBp: r.vat_rate_bp, discountCents: discount, description: sessionLabel(r), providerOverride: 'manual' });
+    const effects = markPaymentSucceeded(p.id, {});
+    return { reservation_id: resId, participant_id: partId, confirmed: true, payment_id: p.id, effects };
+  }
+  const p = payments.createPaymentRecord({ userId: user.id, reservationId: resId, participantId: partId, amountCents: due, vatBp: r.vat_rate_bp, discountCents: discount, description: sessionLabel(r), holdMinutes: getSetting('booking').payment_hold_minutes });
+  return { reservation_id: resId, participant_id: partId, confirmed: false, payment_id: p.id };
+}
+
+async function afterSetup(user, pending) {
+  if (pending.effects) runEffects(pending.effects);
+  let checkoutUrl = null; let payment = null;
+  if (pending.payment_id) {
+    payment = get('SELECT * FROM payments WHERE id=?', pending.payment_id);
+    if (payment.status === 'pending') {
+      try {
+        checkoutUrl = await payments.startCheckout(payment, user);
+      } catch (e) {
+        // Could not reach the provider: release the hold immediately so the slot is not blocked.
+        tx(() => expireParticipant(pending.participant_id, 'checkout_failed'));
+        fail(502, `Payment provider unavailable: ${e.message}`, 'checkout_failed');
+      }
+      payment = get('SELECT * FROM payments WHERE id=?', pending.payment_id);
+    }
+  }
+  return {
+    reservation: reservationDetail(pending.reservation_id, user.id),
+    confirmed: pending.confirmed, payment: payments.publicPayment(payment), checkout_url: checkoutUrl,
+  };
+}
+
+// ------------------------------------------------------------------ confirmation
+/**
+ * Inside tx. Marks a payment as succeeded and confirms the participant.
+ * Handles late payments after a hold expired: re-activates if still possible, otherwise refunds in full.
+ */
+function markPaymentSucceeded(paymentId, { paymentIntent }) {
+  const p = get('SELECT * FROM payments WHERE id=?', paymentId);
+  if (!p) fail(404, 'Payment not found');
+  if (p.status === 'succeeded' || p.status === 'refunded' || p.status === 'partially_refunded') return { already: true };
+  run("UPDATE payments SET status='succeeded', paid_at=?, provider_payment_intent=COALESCE(?, provider_payment_intent) WHERE id=?", Date.now(), paymentIntent || null, p.id);
+  const part = get('SELECT * FROM reservation_participants WHERE id=?', p.participant_id);
+  if (part.status === 'pending' || (part.status === 'expired' && canRevive(part))) {
+    if (part.status === 'expired') reviveParticipant(part);
+    run('UPDATE reservation_participants SET paid_cents = paid_cents + ? WHERE id=?', p.amount_cents, part.id);
+    return confirmParticipant(part.id, p.id);
+  }
+  // Paid too late and the place is gone: refund everything.
+  const refundId = payments.queueRefund(p.id, p.amount_cents, 'late_payment');
+  return { refunds: [refundId], notifications: [] };
+}
+
+function canRevive(part) {
+  const r = get('SELECT * FROM reservations WHERE id=?', part.reservation_id);
+  if (r.start_at <= Date.now()) return false;
+  if (r.status === 'cancelled') return false;
+  if (r.status === 'expired') {
+    return overlapping(r.start_at, r.end_at).length === 0;
+  }
+  if (r.type === 'shared') return activeCount(r.id) < r.capacity;
+  return false;
+}
+function reviveParticipant(part) {
+  const r = get('SELECT * FROM reservations WHERE id=?', part.reservation_id);
+  if (r.status === 'expired') run("UPDATE reservations SET status='pending', updated_at=? WHERE id=?", Date.now(), r.id);
+  run("UPDATE reservation_participants SET status='pending' WHERE id=?", part.id);
+  if (part.discount_code_id) run("UPDATE discount_usages SET status='reserved' WHERE participant_id=?", part.id);
+}
+
+/** Inside tx. Confirms participant + reservation, rebalances shared costs, issues access credential. */
+function confirmParticipant(partId, paymentId) {
+  const now = Date.now();
+  run("UPDATE reservation_participants SET status='confirmed', confirmed_at=?, hold_expires_at=NULL WHERE id=?", now, partId);
+  const part = get('SELECT * FROM reservation_participants WHERE id=?', partId);
+  const r = get('SELECT * FROM reservations WHERE id=?', part.reservation_id);
+  if (r.status !== 'confirmed') run("UPDATE reservations SET status='confirmed', updated_at=? WHERE id=?", now, r.id);
+  if (part.discount_code_id) discounts.setUsageStatus(part.id, 'used');
+  const effects = { refunds: [], notifications: [], loyaltyUsers: [part.user_id] };
+  if (r.type === 'shared') rebalance(r.id, effects);
+  const cred = access.issueCredential(part.id);
+  const s = getSetting('access');
+  effects.notifications.push([part.user_id, 'booking_confirmed', {
+    reservation_id: r.id, reference: r.reference, type: r.type, when: fmtDateTime(r.start_at), pin: cred.pin,
+    window: `${localTime(cred.valid_from)} – ${localTime(cred.valid_until)} (${s.early_entry_minutes} min early entry)`,
+  }, { reservationId: r.id }]);
+  if (paymentId) {
+    const p = get('SELECT * FROM payments WHERE id=?', paymentId);
+    effects.notifications.push([part.user_id, 'payment_receipt', {
+      reference: p.reference, description: p.description, amount: p.amount_cents, vat: p.vat_cents, net: p.net_cents, vat_rate_bp: p.vat_rate_bp, discount: p.discount_cents, mode: p.provider === 'manual' ? 'live' : p.mode,
+    }, { reservationId: r.id }]);
+  }
+  return effects;
+}
+
+/** Inside tx. Equalises shares among confirmed participants of a shared session (see header). */
+function rebalance(reservationId, effects) {
+  const r = get('SELECT * FROM reservations WHERE id=?', reservationId);
+  const parts = all("SELECT * FROM reservation_participants WHERE reservation_id=? AND status='confirmed' ORDER BY joined_at, id", reservationId);
+  const shares = splitCents(r.price_cents, parts.length);
+  const targets = parts.map((p, i) => {
+    const code = p.discount_code_id ? get('SELECT * FROM discount_codes WHERE id=?', p.discount_code_id) : null;
+    const d = code ? discounts.computeDiscount(code, shares[i]) : (p.discount_cents >= p.share_cents ? shares[i] : 0); // complimentary stays free
+    return { p, share: shares[i], discount: d, target: shares[i] - d };
+  });
+  let excess = targets.reduce((s, t) => s + t.p.paid_cents, 0) - targets.reduce((s, t) => s + t.target, 0);
+  for (const t of targets) {
+    let refund = 0;
+    const over = t.p.paid_cents - t.target;
+    if (over > 0 && excess > 0) {
+      refund = Math.min(over, excess);
+      excess -= refund;
+      const pay = get("SELECT id FROM payments WHERE participant_id=? AND status IN ('succeeded','partially_refunded') ORDER BY id LIMIT 1", t.p.id);
+      if (pay) {
+        const rid = payments.queueRefund(pay.id, refund, 'shared_rebalance');
+        effects.refunds.push(rid);
+        effects.notifications.push([t.p.user_id, 'shared_refund', { when: fmtDateTime(r.start_at), participants: parts.length, refund }, { reservationId: r.id }]);
+      } else refund = 0;
+    }
+    run('UPDATE reservation_participants SET share_cents=?, discount_cents=?, amount_due_cents=?, paid_cents=paid_cents-? WHERE id=?',
+      t.share, t.discount, t.target, refund, t.p.id);
+    if (t.p.discount_code_id) discounts.setUsageAmount(t.p.id, t.discount);
+  }
+}
+
+function runEffects(effects) {
+  if (!effects || effects.already) return;
+  payments.processRefundsLater(effects.refunds);
+  for (const n of effects.notifications || []) notifyLater(...n);
+  for (const uid of effects.loyaltyUsers || []) setImmediate(() => { try { checkLoyalty(uid); } catch (e) { console.error('[loyalty]', e.message); } });
+}
+
+/** Called by webhook / redirect verification / test sandbox. */
+function confirmPayment(paymentId, info = {}) {
+  const effects = tx(() => markPaymentSucceeded(paymentId, info));
+  runEffects(effects);
+  return effects;
+}
+
+// ------------------------------------------------------------------ expiry
+function expireParticipant(partId, why) {
+  const part = get('SELECT * FROM reservation_participants WHERE id=?', partId);
+  if (!part || part.status !== 'pending') return null;
+  run("UPDATE reservation_participants SET status='expired', hold_expires_at=NULL WHERE id=?", partId);
+  if (part.discount_code_id) discounts.setUsageStatus(partId, 'released');
+  if (part.corporate_account_id && part.corporate_minutes) {
+    const r = get('SELECT start_at FROM reservations WHERE id=?', part.reservation_id);
+    corporate.credit(part.corporate_account_id, part.user_id, part.reservation_id, r.start_at, part.corporate_minutes, 'Released (not completed)');
+  }
+  const pay = get("SELECT * FROM payments WHERE participant_id=? AND status='pending'", partId);
+  if (pay) run("UPDATE payments SET status='expired' WHERE id=?", pay.id);
+  if (activeCount(part.reservation_id) === 0) {
+    run("UPDATE reservations SET status='expired', updated_at=? WHERE id=? AND status='pending'", Date.now(), part.reservation_id);
+  }
+  return pay;
+}
+
+function expireHolds() {
+  const due = all("SELECT id FROM reservation_participants WHERE status='pending' AND hold_expires_at < ?", Date.now());
+  const sessions = [];
+  for (const d of due) {
+    const pay = tx(() => expireParticipant(d.id, 'hold_expired'));
+    if (pay && pay.provider === 'stripe' && pay.provider_session_id) sessions.push(pay.provider_session_id);
+  }
+  for (const s of sessions) payments.expireStripeSession(s);
+  return due.length;
+}
+
+/** Customer abandons checkout: release the hold now. */
+function abandonPayment(user, paymentRef) {
+  const pay = tx(() => {
+    const p = get('SELECT * FROM payments WHERE reference=? AND user_id=?', paymentRef, user.id);
+    if (!p) fail(404, 'Payment not found');
+    if (p.status !== 'pending') return null;
+    return expireParticipant(p.participant_id, 'abandoned');
+  });
+  if (pay && pay.provider === 'stripe' && pay.provider_session_id) payments.expireStripeSession(pay.provider_session_id);
+}
+
+// ------------------------------------------------------------------ cancellation
+function refundPercent(startAt, now = Date.now()) {
+  const c = getSetting('cancellation');
+  const hours = (startAt - now) / 3600000;
+  if (hours >= c.full_refund_hours) return 100;
+  if (hours >= c.partial_refund_hours) return c.partial_refund_percent;
+  return 0;
+}
+
+function cancellationPreview(user, partId, isAdmin) {
+  const part = get('SELECT * FROM reservation_participants WHERE id=?', partId);
+  if (!part || (!isAdmin && part.user_id !== user.id)) fail(404, 'Booking not found');
+  const r = get('SELECT * FROM reservations WHERE id=?', part.reservation_id);
+  const pct = isAdmin ? 100 : refundPercent(r.start_at);
+  const c = getSetting('cancellation');
+  const hours = (r.start_at - Date.now()) / 3600000;
+  return {
+    refund_percent: pct, refund_cents: Math.round((part.paid_cents * pct) / 100), paid_cents: part.paid_cents,
+    corporate_minutes_restored: part.corporate_minutes && (isAdmin || hours >= c.corporate_restore_hours) ? part.corporate_minutes : 0,
+    policy: c,
+  };
+}
+
+function cancelParticipant(actor, partId, { isAdmin = false, reason = null, refundPercentOverride = null } = {}) {
+  const effects = tx(() => {
+    const part = get('SELECT * FROM reservation_participants WHERE id=?', partId);
+    if (!part || (!isAdmin && part.user_id !== actor.id)) fail(404, 'Booking not found');
+    const r = get('SELECT * FROM reservations WHERE id=?', part.reservation_id);
+    if (part.status === 'pending') { expireParticipant(part.id, 'cancelled'); run("UPDATE reservation_participants SET status='cancelled', cancelled_at=? WHERE id=?", Date.now(), part.id); return { refunds: [], notifications: [] }; }
+    if (part.status !== 'confirmed') fail(409, 'This booking is already cancelled');
+    if (!isAdmin && r.end_at <= Date.now()) fail(409, 'This session has already taken place');
+    if (!isAdmin && r.start_at <= Date.now()) fail(409, 'This session has already started and can no longer be cancelled');
+    const pv = cancellationPreview(actor, part.id, isAdmin);
+    const pct = refundPercentOverride != null ? refundPercentOverride : pv.refund_percent;
+    const refundCents = Math.round((part.paid_cents * pct) / 100);
+    const effects = { refunds: [], notifications: [] };
+    if (refundCents > 0) {
+      let remaining = refundCents;
+      for (const pay of all("SELECT * FROM payments WHERE participant_id=? AND status IN ('succeeded','partially_refunded') ORDER BY id", part.id)) {
+        const amt = Math.min(remaining, pay.amount_cents - pay.refunded_cents);
+        if (amt > 0) { effects.refunds.push(payments.queueRefund(pay.id, amt, isAdmin ? 'admin' : 'cancellation')); remaining -= amt; }
+      }
+    }
+    if (pv.corporate_minutes_restored) corporate.credit(part.corporate_account_id, part.user_id, r.id, r.start_at, part.corporate_minutes, 'Restored after cancellation');
+    run("UPDATE reservation_participants SET status='cancelled', cancelled_at=?, paid_cents=paid_cents-? WHERE id=?", Date.now(), refundCents, part.id);
+    if (part.discount_code_id && pct === 100) discounts.setUsageStatus(part.id, 'released');
+    access.revokeForParticipant(part.id, 'cancelled');
+    const left = all(`SELECT * FROM reservation_participants WHERE reservation_id=? AND status IN ${ACTIVE} ORDER BY joined_at`, r.id);
+    if (left.length === 0) {
+      run("UPDATE reservations SET status='cancelled', cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?", Date.now(), reason || 'Cancelled by customer', Date.now(), r.id);
+    } else if (part.is_host) {
+      run('UPDATE reservation_participants SET is_host=1 WHERE id=?', left[0].id);
+    }
+    effects.notifications.push([part.user_id, 'cancellation', {
+      reference: r.reference, when: fmtDateTime(r.start_at), refund: refundCents, minutes_restored: pv.corporate_minutes_restored, reason,
+    }, { reservationId: r.id }]);
+    audit(actor.id, isAdmin ? 'admin.cancel_participant' : 'cancel_participant', 'reservation', r.id, { participant: part.id, refundCents, pct });
+    return effects;
+  });
+  runEffects(effects);
+  return effects;
+}
+
+function cancelReservation(actor, reservationId, reason) {
+  const parts = all(`SELECT id FROM reservation_participants WHERE reservation_id=? AND status IN ${ACTIVE}`, reservationId);
+  for (const p of parts) cancelParticipant(actor, p.id, { isAdmin: true, reason: reason || 'Cancelled by Privora', refundPercentOverride: 100 });
+  tx(() => run("UPDATE reservations SET status='cancelled', cancelled_at=COALESCE(cancelled_at, ?), cancel_reason=?, updated_at=? WHERE id=? AND status IN ('pending','confirmed')", Date.now(), reason || 'Cancelled by Privora', Date.now(), reservationId));
+}
+
+// ------------------------------------------------------------------ admin modifications
+function moveReservation(actor, reservationId, newStartAt) {
+  tx(() => {
+    const r = get('SELECT * FROM reservations WHERE id=?', reservationId);
+    if (!r || !['pending', 'confirmed'].includes(r.status)) fail(404, 'Active reservation not found');
+    const slot = assertBookableSlot(Number(newStartAt));
+    const clash = overlapping(slot.start_at, slot.end_at).filter((x) => x.id !== r.id);
+    if (clash.length) fail(409, 'The new time overlaps another reservation', 'slot_taken');
+    for (const p of all(`SELECT user_id FROM reservation_participants WHERE reservation_id=? AND status IN ${ACTIVE}`, r.id)) {
+      assertNoPersonalClash(p.user_id, slot.start_at, slot.end_at, r.id);
+    }
+    run('UPDATE reservations SET start_at=?, end_at=?, updated_at=? WHERE id=?', slot.start_at, slot.end_at, Date.now(), r.id);
+    access.retimeForReservation(r.id);
+    audit(actor.id, 'admin.move_reservation', 'reservation', r.id, { from: r.start_at, to: slot.start_at });
+  });
+}
+function updateReservationMeta(actor, reservationId, { capacity, notes }) {
+  tx(() => {
+    const r = get('SELECT * FROM reservations WHERE id=?', reservationId);
+    if (!r) fail(404, 'Reservation not found');
+    if (capacity != null) {
+      if (r.type !== 'shared') fail(400, 'Only open sessions have a capacity');
+      const c = Number(capacity);
+      if (!Number.isInteger(c) || c < activeCount(r.id) || c > 50) fail(400, `Capacity must be between ${activeCount(r.id)} and 50`);
+      run('UPDATE reservations SET capacity=? WHERE id=?', c, r.id);
+    }
+    if (notes != null) run('UPDATE reservations SET notes=? WHERE id=?', String(notes).slice(0, 1000), r.id);
+    run('UPDATE reservations SET updated_at=? WHERE id=?', Date.now(), r.id);
+    audit(actor.id, 'admin.update_reservation', 'reservation', r.id, { capacity, notes });
+  });
+}
+function blockSlot(actor, startAt, notes) {
+  return tx(() => {
+    const slot = assertBookableSlot(Number(startAt));
+    if (overlapping(slot.start_at, slot.end_at).length) fail(409, 'This slot is already booked');
+    const id = insert(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, created_by, source, notes, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('BLK'), 'blocked', 'confirmed', slot.start_at, slot.end_at, 0, 0, 0, actor.id, 'admin', notes || 'Blocked', Date.now(), Date.now());
+    audit(actor.id, 'admin.block_slot', 'reservation', id, {});
+    return id;
+  });
+}
+
+// ------------------------------------------------------------------ loyalty
+function checkLoyalty(userId) {
+  const L = getSetting('loyalty');
+  if (!L.enabled) return null;
+  const u = get('SELECT u.created_at, p.discount_eligible FROM users u JOIN customer_profiles p ON p.user_id=u.id WHERE u.id=?', userId);
+  if (!u || !u.discount_eligible) return null;
+  if (Date.now() - u.created_at < L.min_account_age_days * 864e5) return null;
+  const since = Date.now() - L.window_days * 864e5;
+  const n = get(`SELECT COUNT(*) n FROM reservation_participants WHERE user_id=? AND status='confirmed' AND confirmed_at >= ? AND corporate_minutes = 0`, userId, since).n;
+  if (n < L.bookings_required) return null;
+  if (get('SELECT 1 FROM loyalty_awards WHERE user_id=? AND created_at >= ?', userId, since)) return null;
+  const code = discounts.generateCode('VIP');
+  const until = Date.now() + L.validity_days * 864e5;
+  const id = insert(`INSERT INTO discount_codes (code, description, kind, value, visibility, assigned_user_id, applies_to, valid_from, valid_until, max_uses, max_uses_per_user, active, source, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, code, `Loyalty reward: ${L.bookings_required} sessions in ${L.window_days} days`, 'percent', L.discount_percent * 100,
+  'personal', userId, 'all', Date.now(), until, L.max_uses, L.max_uses, 1, 'loyalty', Date.now());
+  insert('INSERT INTO loyalty_awards (user_id, code_id, window_start, created_at) VALUES (?,?,?,?)', userId, id, since, Date.now());
+  notifyLater(userId, 'discount_issued', {
+    code, percent: L.discount_percent, until: new Date(until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }),
+    reason: `You completed ${L.bookings_required} bookings within ${L.window_days} days. Here is a personal thank-you.`,
+  });
+  return code;
+}
+
+// ------------------------------------------------------------------ reminders
+function sendReminders() {
+  const h = getSetting('notifications').reminder_hours_before;
+  const now = Date.now();
+  const due = all(`SELECT rp.id, rp.user_id, r.id rid, r.reference, r.start_at FROM reservation_participants rp JOIN reservations r ON r.id=rp.reservation_id
+    WHERE rp.status='confirmed' AND r.status='confirmed' AND rp.reminder_sent_at IS NULL AND r.start_at > ? AND r.start_at <= ?`, now, now + h * 3600000);
+  for (const d of due) {
+    run('UPDATE reservation_participants SET reminder_sent_at=? WHERE id=?', now, d.id);
+    const cred = get("SELECT pin FROM access_credentials WHERE participant_id=? AND status='active'", d.id);
+    notifyLater(d.user_id, 'reminder', { reservation_id: d.rid, reference: d.reference, when: fmtDateTime(d.start_at), pin: cred?.pin || '—' }, { reservationId: d.rid });
+  }
+  return due.length;
+}
+
+// ------------------------------------------------------------------ read models
+function reservationDetail(reservationId, viewerId, isAdmin = false) {
+  const r = get('SELECT * FROM reservations WHERE id=?', reservationId);
+  if (!r) fail(404, 'Booking not found');
+  const parts = all(`SELECT rp.*, p.first_name, p.last_name, u.email FROM reservation_participants rp
+    JOIN users u ON u.id=rp.user_id LEFT JOIN customer_profiles p ON p.user_id=rp.user_id
+    WHERE rp.reservation_id=? ORDER BY rp.joined_at`, r.id);
+  const mine = parts.filter((p) => p.user_id === viewerId).sort((a, b) => b.id - a.id)[0];
+  if (!isAdmin && !mine) fail(404, 'Booking not found');
+  const activeParts = parts.filter((p) => ['pending', 'confirmed'].includes(p.status));
+  const now = Date.now();
+  const out = {
+    id: r.id, reference: r.reference, type: r.type, status: r.status, start_at: r.start_at, end_at: r.end_at,
+    date: localDate(r.start_at), time: localTime(r.start_at), end_time: localTime(r.end_at),
+    capacity: r.capacity, price_cents: r.price_cents, vat_rate_bp: r.vat_rate_bp,
+    participants_count: activeParts.length, spaces_left: Math.max(0, r.capacity - activeParts.length),
+    phase: r.status === 'cancelled' ? 'cancelled' : r.status === 'expired' ? 'expired' : now > r.end_at ? 'completed' : now >= r.start_at ? 'in_progress' : 'upcoming',
+    // Customers see first names only of co-participants (privacy); admins see everything.
+    participants: (isAdmin ? parts : activeParts).map((p) => ({
+      id: isAdmin || p.user_id === viewerId ? p.id : undefined,
+      name: isAdmin ? `${p.first_name} ${p.last_name}` : (p.user_id === viewerId ? 'You' : p.first_name),
+      email: isAdmin ? p.email : undefined, user_id: isAdmin ? p.user_id : undefined,
+      status: p.status, is_host: !!p.is_host, is_you: p.user_id === viewerId,
+      share_cents: isAdmin || p.user_id === viewerId ? p.share_cents : undefined,
+      paid_cents: isAdmin ? p.paid_cents : undefined, discount_cents: isAdmin ? p.discount_cents : undefined,
+      corporate_minutes: isAdmin ? p.corporate_minutes : undefined,
+    })),
+    notes: isAdmin ? r.notes : undefined, cancel_reason: r.cancel_reason, source: r.source,
+  };
+  if (r.type === 'shared') out.next_join_price_cents = out.spaces_left > 0 ? splitCents(r.price_cents, activeParts.length + 1)[activeParts.length] : null;
+  if (mine) {
+    const cred = get('SELECT * FROM access_credentials WHERE participant_id=? ORDER BY id DESC LIMIT 1', mine.id);
+    const pays = all('SELECT * FROM payments WHERE participant_id=? ORDER BY id', mine.id);
+    const refunds = all(`SELECT f.* FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.participant_id=? ORDER BY f.id`, mine.id);
+    const code = mine.discount_code_id ? get('SELECT code FROM discount_codes WHERE id=?', mine.discount_code_id) : null;
+    out.my = {
+      participant_id: mine.id, status: mine.status, is_host: !!mine.is_host, share_cents: mine.share_cents,
+      discount_cents: mine.discount_cents, discount_code: code?.code || null, amount_due_cents: mine.amount_due_cents, paid_cents: mine.paid_cents,
+      corporate_minutes: mine.corporate_minutes, hold_expires_at: mine.hold_expires_at,
+      payments: pays.map(payments.publicPayment), refunds: refunds.map((f) => ({ amount_cents: f.amount_cents, reason: f.reason, status: f.status, created_at: f.created_at })),
+      access: cred ? {
+        id: cred.id, pin: mine.status === 'confirmed' ? cred.pin : null, valid_from: cred.valid_from, valid_until: cred.valid_until,
+        state: access.credentialState(cred), qr_url: mine.status === 'confirmed' ? `/api/access/${cred.id}/qr.svg` : null,
+      } : null,
+      cancellation: mine.status === 'confirmed' && now < r.start_at ? cancellationPreview({ id: viewerId }, mine.id, false) : null,
+    };
+  }
+  return out;
+}
+
+function myBookings(userId) {
+  const rows = all(`SELECT rp.reservation_id, MAX(rp.id) pid FROM reservation_participants rp WHERE rp.user_id=?
+    AND rp.status IN ('pending','confirmed','cancelled') GROUP BY rp.reservation_id`, userId);
+  return rows.map((x) => reservationDetail(x.reservation_id, userId)).sort((a, b) => a.start_at - b.start_at);
+}
+
+module.exports = {
+  daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
+  expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
+  updateReservationMeta, blockSlot, checkLoyalty, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+};

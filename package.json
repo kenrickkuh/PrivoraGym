@@ -1,0 +1,24 @@
+{
+  "name": "privora",
+  "version": "1.0.0",
+  "description": "PRIVORA — premium private fitness platform",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test tests/api.test.js",
+    "seed": "node server/seed.js",
+    "clear-sample": "node server/seed.js --clear-sample",
+    "icons": "node scripts/generate-icons.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "express": "^5.3.0",
+    "nodemailer": "^10.6.4",
+    "qrcode": "^1.5.4"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}

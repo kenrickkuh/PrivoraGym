@@ -1,0 +1,178 @@
+'use strict';
+const { get, all, run } = require('../db');
+const { fail, hm } = require('./util');
+
+/** All business settings live in the database; these are only first-boot defaults. */
+const DEFAULTS = {
+  pricing: {
+    hourly_price_cents: 4000,     // incl. VAT
+    vat_rate_bp: 2100,            // 21.00 %
+    currency: 'eur',
+  },
+  booking: {
+    duration_minutes: 60,
+    slot_interval_minutes: 60,
+    max_participants: 4,
+    horizon_days: 60,
+    min_notice_minutes: 0,
+    payment_hold_minutes: 30,     // Stripe Checkout needs >= 30 min
+    shared_join_cutoff_minutes: 0,// shared sessions can be joined until start
+  },
+  opening_hours: {
+    mon: { open: '06:00', close: '23:00', closed: false },
+    tue: { open: '06:00', close: '23:00', closed: false },
+    wed: { open: '06:00', close: '23:00', closed: false },
+    thu: { open: '06:00', close: '23:00', closed: false },
+    fri: { open: '06:00', close: '23:00', closed: false },
+    sat: { open: '07:00', close: '21:00', closed: false },
+    sun: { open: '08:00', close: '20:00', closed: false },
+  },
+  cancellation: {
+    full_refund_hours: 24,
+    partial_refund_hours: 6,
+    partial_refund_percent: 50,
+    corporate_restore_hours: 24,
+  },
+  loyalty: {
+    enabled: true,
+    bookings_required: 3,
+    window_days: 7,
+    discount_percent: 15,
+    validity_days: 30,
+    max_uses: 1,
+    min_account_age_days: 0,
+  },
+  access: {
+    early_entry_minutes: 10,
+    grace_minutes: 10,
+    provider: 'none',            // none | nuki | salto_ks | igloohome | custom_webhook
+    door_id: 'privora-main',
+    pin_length: 6,
+  },
+  notifications: {
+    reminder_hours_before: 24,
+    email_enabled: true,
+    push_enabled: false,
+  },
+  business: {
+    name: 'PRIVORA',
+    legal_name: 'Privora BV',
+    address: 'Antwerp, Belgium',
+    email: 'hello@privora.be',
+    phone: '+32 3 000 00 00',
+    vat_number: 'BE0000.000.000',
+  },
+};
+
+const cache = new Map();
+
+function getSetting(key) {
+  if (cache.has(key)) return cache.get(key);
+  const row = get('SELECT value FROM settings WHERE key = ?', key);
+  const val = row ? { ...DEFAULTS[key], ...JSON.parse(row.value) } : DEFAULTS[key];
+  cache.set(key, val);
+  return val;
+}
+function allSettings() {
+  const out = {};
+  for (const k of Object.keys(DEFAULTS)) out[k] = getSetting(k);
+  return out;
+}
+
+const int = (v, min, max, name) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) fail(400, `${name} must be a whole number between ${min} and ${max}`);
+  return n;
+};
+
+function validate(key, v) {
+  const d = DEFAULTS[key];
+  if (!d) fail(400, 'Unknown settings group');
+  const o = { ...getSetting(key), ...v };
+  switch (key) {
+    case 'pricing':
+      o.hourly_price_cents = int(o.hourly_price_cents, 0, 1000000, 'Hourly price');
+      o.vat_rate_bp = int(o.vat_rate_bp, 0, 10000, 'VAT rate');
+      o.currency = 'eur';
+      break;
+    case 'booking':
+      o.duration_minutes = int(o.duration_minutes, 15, 480, 'Duration');
+      o.slot_interval_minutes = int(o.slot_interval_minutes, 15, 480, 'Slot interval');
+      if (o.slot_interval_minutes < o.duration_minutes) fail(400, 'Slot interval must be at least the booking duration (prevents overlaps)');
+      o.max_participants = int(o.max_participants, 1, 50, 'Maximum participants');
+      o.horizon_days = int(o.horizon_days, 1, 365, 'Booking horizon');
+      o.min_notice_minutes = int(o.min_notice_minutes, 0, 10080, 'Minimum notice');
+      o.payment_hold_minutes = int(o.payment_hold_minutes, 30, 120, 'Payment hold');
+      o.shared_join_cutoff_minutes = int(o.shared_join_cutoff_minutes, 0, 1440, 'Join cut-off');
+      break;
+    case 'opening_hours':
+      for (const day of Object.keys(d)) {
+        const x = { ...d[day], ...(o[day] || {}) };
+        x.closed = !!x.closed;
+        if (!/^\d{2}:\d{2}$/.test(x.open) || !/^\d{2}:\d{2}$/.test(x.close)) fail(400, `Invalid hours for ${day}`);
+        if (!x.closed && hm(x.close) <= hm(x.open)) fail(400, `Closing time must be after opening time (${day})`);
+        o[day] = { open: x.open, close: x.close, closed: x.closed };
+      }
+      for (const k of Object.keys(o)) if (!d[k]) delete o[k];
+      break;
+    case 'cancellation':
+      o.full_refund_hours = int(o.full_refund_hours, 0, 720, 'Full refund window');
+      o.partial_refund_hours = int(o.partial_refund_hours, 0, 720, 'Partial refund window');
+      o.partial_refund_percent = int(o.partial_refund_percent, 0, 100, 'Partial refund percent');
+      o.corporate_restore_hours = int(o.corporate_restore_hours, 0, 720, 'Corporate restore window');
+      if (o.partial_refund_hours > o.full_refund_hours) fail(400, 'Partial refund window must be shorter than the full refund window');
+      break;
+    case 'loyalty':
+      o.enabled = !!o.enabled;
+      o.bookings_required = int(o.bookings_required, 1, 100, 'Bookings required');
+      o.window_days = int(o.window_days, 1, 365, 'Window');
+      o.discount_percent = int(o.discount_percent, 1, 100, 'Discount percent');
+      o.validity_days = int(o.validity_days, 1, 365, 'Validity');
+      o.max_uses = int(o.max_uses, 1, 100, 'Maximum uses');
+      o.min_account_age_days = int(o.min_account_age_days, 0, 3650, 'Minimum account age');
+      break;
+    case 'access':
+      o.early_entry_minutes = int(o.early_entry_minutes, 0, 120, 'Early entry');
+      o.grace_minutes = int(o.grace_minutes, 0, 120, 'Grace period');
+      o.pin_length = int(o.pin_length, 4, 10, 'PIN length');
+      if (!['none', 'nuki', 'salto_ks', 'igloohome', 'custom_webhook'].includes(o.provider)) fail(400, 'Unknown access provider');
+      o.door_id = String(o.door_id || 'privora-main').slice(0, 64);
+      break;
+    case 'notifications':
+      o.reminder_hours_before = int(o.reminder_hours_before, 1, 168, 'Reminder');
+      o.email_enabled = !!o.email_enabled;
+      o.push_enabled = !!o.push_enabled;
+      break;
+    case 'business':
+      for (const k of Object.keys(d)) o[k] = String(o[k] ?? '').slice(0, 200);
+      break;
+  }
+  for (const k of Object.keys(o)) if (!(k in d)) delete o[k];
+  return o;
+}
+
+function setSetting(key, value, userId) {
+  const v = validate(key, value);
+  run(`INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?,?,?,?)
+       ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at, updated_by=excluded.updated_by`,
+    key, JSON.stringify(v), Date.now(), userId || null);
+  cache.delete(key);
+  return v;
+}
+
+function ensureDefaults() {
+  for (const [k, v] of Object.entries(DEFAULTS)) {
+    if (!get('SELECT 1 FROM settings WHERE key = ?', k)) {
+      run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', k, JSON.stringify(v), Date.now());
+    }
+  }
+  cache.clear();
+}
+
+function slotPriceCents() {
+  const p = getSetting('pricing');
+  const b = getSetting('booking');
+  return Math.round((p.hourly_price_cents * b.duration_minutes) / 60);
+}
+
+module.exports = { DEFAULTS, getSetting, setSetting, allSettings, ensureDefaults, slotPriceCents, _all: all };
