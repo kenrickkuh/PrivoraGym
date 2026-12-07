@@ -112,3 +112,14 @@ button.hist-row:hover { background: #161616; }
 .rt-legend > div { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 1100px) { .goals-top, .goals-hist { grid-template-columns: 1fr; } .goal-tiles { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 560px) { .hist-row { grid-template-columns: 1fr auto; } .hist-row .mini-track { grid-column: 1 / -1; order: 3; } }
+
+/* ---- blocking ---- */
+.day-slot.blocked { background: repeating-linear-gradient(135deg, #141414 0 10px, #171717 10px 20px); }
+.day-slot.blocked.company { border-color: rgba(197,164,90,.4); }
+.day-picks { display: flex; gap: 6px; flex-wrap: wrap; }
+.day-picks label { position: relative; }
+.day-picks input { position: absolute; opacity: 0; }
+.day-picks span { display: grid; place-items: center; width: 44px; height: 40px; border: 1px solid var(--border); border-radius: 10px; font-size: 13px; text-transform: capitalize; cursor: pointer; color: #bdbdbd; }
+.day-picks input:checked + span { border-color: var(--gold); color: var(--gold-2); background: var(--gold-soft); }
+.day-picks input:focus-visible + span { outline: 2px solid var(--gold); }
+@media (max-width: 1000px) { #blkGrid { grid-template-columns: 1fr !important; } }

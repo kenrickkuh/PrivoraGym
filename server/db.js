@@ -390,6 +390,24 @@ widenChecks();
 db.exec(SCHEMA);
 // Older databases: add columns introduced later.
 if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'lang')) db.exec("ALTER TABLE users ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'");
+const resCols = db.prepare('PRAGMA table_info(reservations)').all().map((c) => c.name);
+// A blocked slot can be held for one company (only its employees can book it) and can come from a recurring rule.
+if (!resCols.includes('corporate_account_id')) db.exec('ALTER TABLE reservations ADD COLUMN corporate_account_id INTEGER REFERENCES corporate_accounts(id)');
+if (!resCols.includes('recurring_id')) db.exec('ALTER TABLE reservations ADD COLUMN recurring_id INTEGER');
+db.exec(`CREATE TABLE IF NOT EXISTS recurring_blocks (
+  id INTEGER PRIMARY KEY,
+  corporate_account_id INTEGER REFERENCES corporate_accounts(id), -- NULL = blocked for everyone
+  weekday TEXT NOT NULL CHECK (weekday IN ('mon','tue','wed','thu','fri','sat','sun')),
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  valid_from TEXT NOT NULL,
+  valid_until TEXT,
+  note TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER REFERENCES users(id),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_res_recurring ON reservations(recurring_id, start_at);`);
 
 // ---- helpers --------------------------------------------------------------
 const stmtCache = new Map();

@@ -349,7 +349,7 @@ function slotRow(s) {
   const off = ['booked', 'full', 'unavailable', 'past'].includes(s.status);
   let meta = ''; let price = '';
   switch (s.status) {
-    case 'available': meta = 'Private or open'; price = eur(s.price_cents); break;
+    case 'available': meta = s.company_slot ? '<span class="gold">Reserved for your company</span>' : 'Private or open'; price = eur(s.price_cents); break;
     case 'joinable': meta = `Open session · ${s.participants}/${s.capacity}${capacityDots(s.participants, s.capacity)}`; price = `Join ${eur(s.join_price_cents)}`; break;
     case 'mine': meta = '<span class="gold">Your booking</span>'; price = icon('chevron', 18); break;
     case 'full': meta = 'Open session · full'; price = '—'; break;

@@ -65,6 +65,7 @@ function getAvailability(dateStr, userId) {
   const res = all(`SELECT r.*, (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ${ACTIVE}) n
     FROM reservations r WHERE r.status IN ${ACTIVE} AND r.start_at < ? AND r.end_at > ?`, dayEnd, dayStart);
   const mine = userId ? new Set(all(`SELECT reservation_id FROM reservation_participants WHERE user_id=? AND status IN ${ACTIVE}`, userId).map((r) => r.reservation_id)) : new Set();
+  const myCompany = companyOf(userId);
 
   return {
     date: dateStr, closed: false, price_cents: price, vat_rate_bp: vatBp, duration_minutes: b.duration_minutes,
@@ -78,6 +79,7 @@ function getAvailability(dateStr, userId) {
       }
       if (s.start_at > horizonEnd) return { ...base, status: 'unavailable' };
       if (!r) return { ...base, status: 'available' };
+      if (r.type === 'blocked' && r.corporate_account_id && r.corporate_account_id === myCompany) return { ...base, status: 'available', company_slot: true };
       if (mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type, participants: r.n, capacity: r.capacity };
       if (r.type !== 'shared') return { ...base, status: 'booked', type: r.type };
       if (r.status !== 'confirmed') return { ...base, status: 'booked', type: 'shared' }; // host still paying
@@ -204,9 +206,13 @@ async function createBooking(user, input, opts = {}) {
   if (!opts.admin) assertUserCanBook(user);
   const pending = tx(() => {
     const slot = assertBookableSlot(startAt);
+    const myCompany = companyOf(user.id);
     const clash = overlapping(slot.start_at, slot.end_at);
-    if (clash.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
+    const companyHolds = clash.filter((x) => x.type === 'blocked' && x.corporate_account_id && x.corporate_account_id === myCompany);
+    if (clash.length > companyHolds.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
     assertNoPersonalClash(user.id, slot.start_at, slot.end_at);
+    // the company's reserved slot is taken by its employee: release the hold
+    for (const h of companyHolds) run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=?, notes=? WHERE id=?", Date.now(), Date.now(), `${h.notes || 'Reserved for company'} → booked by employee`, h.id);
     const q = quote(user, { start_at: startAt, type, code: opts.complimentary ? null : input.code, use_corporate: input.use_corporate });
     if (q.corporate && !q.corporate.sufficient) fail(409, `Not enough company hours left this week (${(q.corporate.minutes_available / 60).toFixed(1)} h available).`, 'corporate_balance');
     const b = getSetting('booking');
@@ -613,14 +619,123 @@ function updateReservationMeta(actor, reservationId, { capacity, notes }) {
     audit(actor.id, 'admin.update_reservation', 'reservation', r.id, { capacity, notes });
   });
 }
-function blockSlot(actor, startAt, notes) {
+// ------------------------------------------------------------------ blocking & company slots
+/** Company of an active employee (or null). */
+function companyOf(userId) {
+  return userId ? (get("SELECT corporate_account_id id FROM corporate_employees WHERE user_id=? AND status='active' ORDER BY id LIMIT 1", userId)?.id || null) : null;
+}
+function assertCompany(id) {
+  if (id == null || id === '') return null;
+  const a = get("SELECT id FROM corporate_accounts WHERE id=? AND status != 'cancelled'", Number(id));
+  if (!a) fail(400, 'Unknown company');
+  return a.id;
+}
+/** Admin slot check: on the grid of an open day and not in the past (no booking horizon for the owner). */
+function assertAdminSlot(startAt) {
+  if (!Number.isFinite(startAt)) fail(400, 'Invalid start time');
+  const slot = daySlots(localDate(startAt)).find((s) => s.start_at === startAt);
+  if (!slot) fail(400, 'This time is outside opening hours or not on the booking grid', 'invalid_slot');
+  if (startAt <= Date.now()) fail(400, 'This time slot has already started or is too soon', 'slot_past');
+  return slot;
+}
+function insertHold(actor, slot, { notes, companyId, recurringId }) {
+  return insert(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, created_by, source, notes, corporate_account_id, recurring_id, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('BLK'), 'blocked', 'confirmed', slot.start_at, slot.end_at, 0, 0, 0, actor?.id || null, 'admin',
+  notes || (companyId ? 'Reserved for company' : 'Blocked'), companyId || null, recurringId || null, Date.now(), Date.now());
+}
+/** Block one slot, for everyone or held for one company (only its employees can then book it). */
+function blockSlot(actor, startAt, notes, companyId = null) {
   return tx(() => {
-    const slot = assertBookableSlot(Number(startAt));
+    const cid = assertCompany(companyId);
+    const slot = assertAdminSlot(Number(startAt));
     if (overlapping(slot.start_at, slot.end_at).length) fail(409, 'This slot is already booked');
-    const id = insert(`INSERT INTO reservations (reference, type, status, start_at, end_at, capacity, price_cents, vat_rate_bp, created_by, source, notes, created_at, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, reference('BLK'), 'blocked', 'confirmed', slot.start_at, slot.end_at, 0, 0, 0, actor.id, 'admin', notes || 'Blocked', Date.now(), Date.now());
-    audit(actor.id, 'admin.block_slot', 'reservation', id, {});
+    const id = insertHold(actor, slot, { notes, companyId: cid });
+    audit(actor.id, cid ? 'admin.reserve_slot_company' : 'admin.block_slot', 'reservation', id, { company: cid });
     return id;
+  });
+}
+/** Block every free slot of one day between two times. Returns what was blocked and what was skipped (already booked). */
+function blockRange(actor, { date, from, to, notes, corporate_account_id }) {
+  if (!isDateStr(date)) fail(400, 'Invalid date');
+  if (!/^\d{2}:\d{2}$/.test(from || '') || !/^\d{2}:\d{2}$/.test(to || '') || hm(to) <= hm(from)) fail(400, 'Choose a start and end time');
+  return tx(() => {
+    const cid = assertCompany(corporate_account_id);
+    const out = { blocked: 0, skipped: [] };
+    for (const s of daySlots(date)) {
+      const m = hm(s.time);
+      if (m < hm(from) || m >= hm(to) || s.start_at <= Date.now()) continue;
+      if (overlapping(s.start_at, s.end_at).length) { out.skipped.push(s.time); continue; }
+      insertHold(actor, s, { notes, companyId: cid }); out.blocked++;
+    }
+    audit(actor.id, 'admin.block_range', 'day', null, { date, from, to, company: cid, ...out });
+    return out;
+  });
+}
+/**
+ * Recurring blocks: weekly rules ("every Tuesday 12:00–14:00, for company X / for everyone").
+ * Each occurrence is stored as a normal blocked reservation (recurring_id set) up to the booking horizon, so every
+ * availability check already respects it. An occurrence the owner removes stays removed (it is never recreated);
+ * occurrences that clash with an existing booking are skipped and reported.
+ */
+function materializeRecurring(ruleId = null, now = Date.now()) {
+  const horizon = getSetting('booking').horizon_days;
+  const rules = all(`SELECT * FROM recurring_blocks WHERE active=1 ${ruleId ? 'AND id=?' : ''}`, ...(ruleId ? [ruleId] : []));
+  const result = { created: 0, conflicts: [] };
+  const today = localDate(now);
+  for (const rule of rules) {
+    tx(() => {
+      for (let i = 0; i <= horizon + 1; i++) {
+        const d = addDays(today, i);
+        if (weekdayOf(d) !== rule.weekday || d < rule.valid_from || (rule.valid_until && d > rule.valid_until)) continue;
+        for (const s of daySlots(d)) {
+          const m = hm(s.time);
+          if (m < hm(rule.start_time) || m >= hm(rule.end_time) || s.start_at <= now) continue;
+          if (get('SELECT 1 FROM reservations WHERE recurring_id=? AND start_at=?', rule.id, s.start_at)) continue;
+          if (overlapping(s.start_at, s.end_at).length) {
+            if (!result.conflicts.some((c) => c.start_at === s.start_at)) result.conflicts.push({ rule_id: rule.id, date: d, time: s.time, start_at: s.start_at });
+            continue;
+          }
+          insertHold(null, s, { notes: rule.note, companyId: rule.corporate_account_id, recurringId: rule.id }); result.created++;
+        }
+      }
+    });
+  }
+  return result;
+}
+function createRecurring(actor, b) {
+  const days = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  const weekdays = (Array.isArray(b.weekdays) ? b.weekdays : [b.weekday]).filter((d) => days.includes(d));
+  if (!weekdays.length) fail(400, 'Choose at least one day');
+  if (!/^\d{2}:\d{2}$/.test(b.start_time || '') || !/^\d{2}:\d{2}$/.test(b.end_time || '') || hm(b.end_time) <= hm(b.start_time)) fail(400, 'Choose a start and end time');
+  const from = isDateStr(b.valid_from) ? b.valid_from : localDate(Date.now());
+  const until = isDateStr(b.valid_until) ? b.valid_until : null;
+  if (until && until < from) fail(400, 'The end date must be after the start date');
+  const cid = assertCompany(b.corporate_account_id);
+  const ids = weekdays.map((wd) => insert(`INSERT INTO recurring_blocks (corporate_account_id, weekday, start_time, end_time, valid_from, valid_until, note, active, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,1,?,?)`, cid, wd, b.start_time, b.end_time, from, until, String(b.note || '').slice(0, 200) || null, actor.id, Date.now()));
+  const res = { ids, created: 0, conflicts: [] };
+  for (const id of ids) { const r = materializeRecurring(id); res.created += r.created; res.conflicts.push(...r.conflicts); }
+  audit(actor.id, 'admin.recurring_block_create', 'recurring_block', ids[0], { weekdays, start: b.start_time, end: b.end_time, company: cid, created: res.created });
+  return res;
+}
+/** Stop a rule and free its future occurrences (bookings made in them are not touched). */
+function deleteRecurring(actor, id) {
+  return tx(() => {
+    const rule = get('SELECT * FROM recurring_blocks WHERE id=?', id);
+    if (!rule) fail(404, 'Not found');
+    run('UPDATE recurring_blocks SET active=0 WHERE id=?', id);
+    const n = run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE recurring_id=? AND type='blocked' AND status='confirmed' AND start_at > ?", Date.now(), Date.now(), id, Date.now()).changes;
+    audit(actor.id, 'admin.recurring_block_delete', 'recurring_block', id, { freed: n });
+    return { freed: n };
+  });
+}
+/** Remove one blocked slot (frees the time again). */
+function unblock(actor, id) {
+  return tx(() => {
+    const r = get("SELECT * FROM reservations WHERE id=? AND type='blocked' AND status='confirmed'", id);
+    if (!r) fail(404, 'Not found');
+    run("UPDATE reservations SET status='cancelled', cancelled_at=?, updated_at=? WHERE id=?", Date.now(), Date.now(), id);
+    audit(actor.id, 'admin.unblock', 'reservation', id, {});
   });
 }
 
@@ -725,5 +840,5 @@ function myBookings(userId) {
 module.exports = {
   daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
   expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
-  updateReservationMeta, blockSlot, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+  updateReservationMeta, blockSlot, blockRange, materializeRecurring, createRecurring, deleteRecurring, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
 };

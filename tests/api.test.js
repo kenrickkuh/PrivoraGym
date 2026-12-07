@@ -435,3 +435,60 @@ test('admin revenue: an open session counts once at its full price, settlements 
   const tx = (await admin('GET', '/api/admin/transactions')).body;
   assert.ok(!tx.refunds.some((x) => x.reason === 'shared_rebalance'));
 });
+
+test('blocking: day range, slot reserved for a company, recurring weekly block', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const dB = util.addDays(date, 14); const dC = util.addDays(dB, 1);
+  const t = (d, h) => util.localToUtc(d, h * 60);
+  const outsider = await newCustomer('Olly', 'olly@example.com');
+  await topup(outsider, 8000);
+  const slotOf = async (c, d, h) => (await c('GET', `/api/availability?date=${d}`)).body.slots.find((s) => s.start_at === t(d, h));
+
+  // 1. block 08:00–10:00 for everyone
+  let r = await admin('POST', '/api/admin/block-range', { date: dB, from: '08:00', to: '10:00', notes: 'Onderhoud' });
+  assert.equal(r.status, 201); assert.equal(r.body.blocked, 2);
+  assert.equal((await slotOf(outsider, dB, 8)).status, 'booked');
+  r = await outsider('POST', '/api/bookings', { start_at: t(dB, 9), type: 'private' });
+  assert.equal(r.status, 409);
+
+  // 2. slot reserved for a company: only its employees can book it
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
+  const emp = await newCustomer('Kim', 'kim@team.example');
+  r = await admin('POST', '/api/admin/corporate/accounts', { name: 'Team BV', billing_email: 'billing@team.example', package_id: pk[0].id, admin_email: 'kim@team.example' });
+  const accId = r.body.id;
+  const mail = get("SELECT body_text FROM notifications WHERE template='corporate_invite' AND to_address='kim@team.example' ORDER BY id DESC");
+  await emp('POST', '/api/auth/accept-invite', { token: mail.body_text.match(/#\/invite\/([\w-]+)/)[1] });
+  r = await admin('POST', '/api/admin/block', { start_at: t(dB, 14), corporate_account_id: accId, notes: 'Teamtraining' });
+  assert.equal(r.status, 201);
+  const holdId = r.body.id;
+  assert.equal((await slotOf(outsider, dB, 14)).status, 'booked');
+  const es = await slotOf(emp, dB, 14);
+  assert.equal(es.status, 'available'); assert.equal(es.company_slot, true);
+  r = await outsider('POST', '/api/bookings', { start_at: t(dB, 14), type: 'private' });
+  assert.equal(r.status, 409);
+  r = await emp('POST', '/api/bookings', { start_at: t(dB, 14), type: 'private', use_corporate: true });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(get('SELECT status FROM reservations WHERE id=?', holdId).status, 'cancelled');
+  assert.equal((await slotOf(outsider, dB, 14)).status, 'booked');
+
+  // 3. recurring: every <weekday of dC> 18:00–19:00 for everyone
+  const wd = util.weekdayOf(dC);
+  r = await admin('POST', '/api/admin/recurring-blocks', { weekdays: [wd], start_time: '18:00', end_time: '19:00', note: 'Vast' });
+  assert.equal(r.status, 201); assert.ok(r.body.created >= 1);
+  const ruleId = r.body.ids[0];
+  assert.equal((await slotOf(outsider, dC, 18)).status, 'booked');
+  // release one occurrence: it stays free, also after the rules are rolled forward again
+  const occ = get('SELECT id FROM reservations WHERE recurring_id=? AND start_at=?', ruleId, t(dC, 18));
+  assert.equal((await admin('DELETE', `/api/admin/block/${occ.id}`)).status, 200);
+  booking.materializeRecurring();
+  assert.equal((await slotOf(outsider, dC, 18)).status, 'available');
+  // stopping the rule frees all future occurrences
+  const next = util.addDays(dC, 7);
+  assert.equal((await slotOf(outsider, next, 18)).status, 'booked');
+  r = await admin('DELETE', `/api/admin/recurring-blocks/${ruleId}`);
+  assert.ok(r.body.freed >= 1);
+  assert.equal((await slotOf(outsider, next, 18)).status, 'available');
+  // customers cannot use these endpoints
+  assert.equal((await outsider('POST', '/api/admin/block-range', { date: dB, from: '11:00', to: '12:00' })).status, 403);
+});

@@ -239,19 +239,37 @@ r.post('/participants/:pid/cancel', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 r.post('/block', wrap(async (req, res) => {
-  res.status(201).json({ id: B.blockSlot(req.user, Number(req.body?.start_at), clean(req.body?.notes, 300)) });
+  res.status(201).json({ id: B.blockSlot(req.user, Number(req.body?.start_at), clean(req.body?.notes, 300), req.body?.corporate_account_id) });
 }));
+r.post('/block-range', (req, res) => {
+  const b = req.body || {};
+  res.status(201).json(B.blockRange(req.user, { date: b.date, from: b.from, to: b.to, notes: clean(b.notes, 300), corporate_account_id: b.corporate_account_id }));
+});
+r.delete('/block/:id', (req, res) => { B.unblock(req.user, Number(req.params.id)); res.json({ ok: true }); });
+r.get('/recurring-blocks', (req, res) => {
+  res.json({
+    rules: all(`SELECT b.*, a.name company,
+        (SELECT COUNT(*) FROM reservations r WHERE r.recurring_id=b.id AND r.status='confirmed' AND r.start_at > ?) upcoming
+      FROM recurring_blocks b LEFT JOIN corporate_accounts a ON a.id=b.corporate_account_id WHERE b.active=1
+      ORDER BY CASE b.weekday WHEN 'mon' THEN 1 WHEN 'tue' THEN 2 WHEN 'wed' THEN 3 WHEN 'thu' THEN 4 WHEN 'fri' THEN 5 WHEN 'sat' THEN 6 ELSE 7 END, b.start_time`, Date.now()),
+    companies: all("SELECT id, name FROM corporate_accounts WHERE status != 'cancelled' ORDER BY name"),
+  });
+});
+r.post('/recurring-blocks', (req, res) => { res.status(201).json(B.createRecurring(req.user, req.body || {})); });
+r.delete('/recurring-blocks/:id', (req, res) => { res.json(B.deleteRecurring(req.user, Number(req.params.id))); });
+
 r.get('/day', (req, res) => {
   const date = isDateStr(req.query.date) ? req.query.date : localDate(Date.now());
   const av = B.getAvailability(date, null);
   const slots = B.daySlots(date).map((s) => {
-    const rr = get(`SELECT r.id, r.reference, r.type, r.status, r.capacity,
+    const rr = get(`SELECT r.id, r.reference, r.type, r.status, r.capacity, r.notes, r.recurring_id, r.corporate_account_id,
+      (SELECT name FROM corporate_accounts a WHERE a.id=r.corporate_account_id) company,
       (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed')) participants,
       (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed') ORDER BY p.is_host DESC LIMIT 1) host
       FROM reservations r WHERE r.status IN ('pending','confirmed') AND r.start_at < ? AND r.end_at > ?`, s.end_at, s.start_at);
     return { ...s, reservation: rr || null, past: s.start_at <= Date.now() };
   });
-  res.json({ date, closed: av.closed, slots });
+  res.json({ date, closed: av.closed, slots, companies: all("SELECT id, name FROM corporate_accounts WHERE status != 'cancelled' ORDER BY name") });
 });
 
 // ---------------------------------------------------------------- customers

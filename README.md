@@ -53,6 +53,11 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Revenue reporting:** an open session counts once at its full price. When someone joins, the participants' shares are rebalanced inside the wallet, but those internal adjustments are netted out of revenue and are not listed as refunds. Only real refunds (cancellations, admin refunds) reduce revenue, on the date of the refund. Wallet top-ups are prepaid balance, not revenue. Admin → Finance shows revenue incl./excl. VAT, VAT per quarter and revenue per session.
 - **VAT:** every amount is stored as gross, net and VAT, in integer cents. Each reservation keeps the price and VAT rate that applied when it was booked. Top-ups are recorded as prepaid balance (no VAT, not revenue); revenue and VAT are recorded on each booking paid from the wallet, and every booking has its own receipt. Have your accountant confirm this treatment for your situation.
 
+## Blocking time and company slots (admin)
+
+- **Day planner → Blokkeren / Meerdere uren blokkeren:** block one slot or a range of one day, either for everyone (maintenance, private use) or **reserved for a company**. A reserved slot is hidden for the public; employees of that company see it as free ("Reserved for your company") and can book it, which releases the hold. "Vrijgeven" frees a blocked slot again.
+- **Vaste blokkeringen:** weekly rules (e.g. every Tuesday and Thursday 12:00–13:00 for company X, optional start and end date). Occurrences are stored as blocked slots up to the booking horizon and rolled forward hourly; slots that were already booked are skipped and listed. Releasing one occurrence in the day planner keeps it free; stopping a rule frees all its future occurrences (bookings already made stay).
+
 ## Revenue goals (admin overview)
 
 The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month:

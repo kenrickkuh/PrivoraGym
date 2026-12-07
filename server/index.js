@@ -148,6 +148,8 @@ function jobs() {
     B.sendReminders();
     for (const inv of C.renewDue()) console.log('[corporate] renewed, invoice', inv.number);
     P.retryFailedRefunds().catch(() => {});
+    // recurring blocks roll forward with the booking horizon (once an hour is plenty)
+    if (!jobs.lastRecurring || Date.now() - jobs.lastRecurring > 3600e3) { jobs.lastRecurring = Date.now(); B.materializeRecurring(); }
   } catch (e) { console.error('[jobs]', e); }
 }
 if (require.main === module) {
