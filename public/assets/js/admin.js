@@ -202,6 +202,7 @@ async function overview() {
 }
 
 // ------------------------------------------------------------------ day planner
+const hmM = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 const WD = { mon: 'maandag', tue: 'dinsdag', wed: 'woensdag', thu: 'donderdag', fri: 'vrijdag', sat: 'zaterdag', sun: 'zondag' };
 const companySelect = (companies, sel = '') => `<label class="field"><span>Voor wie</span><select class="input" name="corporate_account_id">
   <option value="">Iedereen — tijdslot geblokkeerd</option>${companies.map((c) => `<option value="${c.id}" ${String(sel) === String(c.id) ? 'selected' : ''}>Vaste sessie: ${esc(c.name)}</option>`).join('')}</select></label>
@@ -341,7 +342,7 @@ async function blocksPage() {
         <span class="badge ${x.company ? 'badge-gold' : ''}">${x.company ? 'Bedrijf' : 'Geblokkeerd'}</span><button class="btn btn-text small" data-del="${x.id}">Stoppen</button></div>`).join('')}</div>` : '<div class="muted small">Nog geen vaste blokkeringen.</div>'}
     </div>
     ${r.companies.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Vaste uren per bedrijf</span></div>
-      <div class="list">${r.companies.map((c) => { const pl = c.planned_minutes_per_week / 60; const ok = pl >= c.hours_per_week; return `<div class="list-row"><div class="grow"><div>${esc(c.name)}</div><div class="muted tiny">${esc(c.package_name)} · ${c.hours_per_week} u per week in het pakket</div></div><span class="${ok ? 'gold' : ''}">${nlNum(pl)} u / ${c.hours_per_week} u gepland</span>${ok ? '' : ' <span class="badge badge-gold">nog in te plannen</span>'}</div>`; }).join('')}</div></div>` : ''}
+      <div class="list">${r.companies.map((c) => { const pl = c.planned_minutes_per_week / 60; const ok = pl >= c.hours_per_week; return `<div class="list-row"><div class="grow"><div>${esc(c.name)}</div><div class="muted tiny">${esc(c.package_name)} · ${c.hours_per_week} u per week in het pakket</div></div><span class="${ok ? 'gold' : ''}">${nlNum(pl)} u / ${c.hours_per_week} u gepland</span>${ok ? '' : ' <span class="badge badge-gold">nog in te plannen</span>'}<a class="btn ${ok ? 'btn-text' : 'btn-gold'} btn-sm" href="#/corporate/${c.id}/plan">${ok ? 'Wijzigen' : 'Inplannen'}</a></div>`; }).join('')}</div></div>` : ''}
     </div>
     <form class="card stack" style="--gap:12px" id="rf"><span class="panel-title">Nieuwe vaste blokkering</span>
       <div class="field"><span>Elke</span><div class="day-picks">${days.map((d) => `<label><input type="checkbox" name="wd" value="${d}"><span>${WD[d].slice(0, 2)}</span></label>`).join('')}</div></div>
@@ -599,6 +600,8 @@ async function discounts() {
 }
 
 // ------------------------------------------------------------------ corporate
+/** Planned fixed hours vs. package hours, with a button to the planner. */
+const plannedCell = (id, minutes, goal) => { const h = minutes / 60; return `<span style="white-space:nowrap"><span class="${h >= goal ? 'gold' : ''}">${nlNum(h)} / ${nlNum(goal)} u</span> <a class="btn ${h ? 'btn-text' : 'btn-gold'} btn-sm" href="#/corporate/${id}/plan" data-stop>${h ? 'Wijzigen' : 'Inplannen'}</a></span>`; };
 async function corporate() {
   header('Corporate', `<button class="btn btn-gold btn-sm" id="newAcc">${icon('plus', 16)} New corporate account</button>`);
   load();
@@ -610,27 +613,27 @@ async function corporate() {
       <label class="field"><span>Description</span><input class="input" name="description" value="${esc(x.description || '')}"></label>
       <div class="row between"><label class="row small" style="gap:8px"><span class="switch"><input type="checkbox" name="active" ${x.active ? 'checked' : ''}><i></i></span>Active</label><button class="btn btn-ghost btn-sm">Save</button></div></form>`).join('')}</div>
     <div class="panel-title" style="margin:30px 0 12px">Accounts</div>
-    <div class="table-wrap"><table class="table"><thead><tr><th>Company</th><th>Package</th><th>Employees</th><th>This week</th><th>Period ends</th><th>Renewal</th><th>Status</th></tr></thead><tbody>
-    ${a.accounts.map((x) => `<tr class="clickable" data-href="#/corporate/${x.id}"><td>${esc(x.name)} ${sampleBadge(x.is_sample)}<div class="muted tiny">${esc(x.billing_email)}</div></td><td>${esc(x.package_name)} · ${eur(x.monthly_price_cents, { round: true })}/mo</td><td>${x.employees}${x.invited ? ` <span class="muted">(+${x.invited} invited)</span>` : ''}</td><td>${hrs(x.balance.minutes_used)} / ${hrs(x.balance.minutes_allotted)}</td><td class="muted">${fmt.date(x.current_period_end)}</td><td>${x.auto_renew ? 'Auto' : 'Manual'}</td><td>${statusB(x.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No corporate accounts yet.</td></tr>'}</tbody></table></div>`;
-  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
+    <div class="table-wrap"><table class="table"><thead><tr><th>Company</th><th>Package</th><th>Employees</th><th>Vaste uren</th><th>Period ends</th><th>Renewal</th><th>Status</th></tr></thead><tbody>
+    ${a.accounts.map((x) => `<tr class="clickable" data-href="#/corporate/${x.id}"><td>${esc(x.name)} ${sampleBadge(x.is_sample)}<div class="muted tiny">${esc(x.billing_email)}</div></td><td>${esc(x.package_name)} · ${eur(x.monthly_price_cents, { round: true })}/mo</td><td>${x.employees}${x.invited ? ` <span class="muted">(+${x.invited} invited)</span>` : ''}</td><td>${plannedCell(x.id, x.planned_minutes_per_week, x.hours_per_week)}</td><td class="muted">${fmt.date(x.current_period_end)}</td><td>${x.auto_renew ? 'Auto' : 'Manual'}</td><td>${statusB(x.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No corporate accounts yet.</td></tr>'}</tbody></table></div>`;
+  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = (e) => { if (e.target.closest('[data-stop]')) return; location.hash = tr.dataset.href; });
   view.querySelectorAll('[data-pkg]').forEach((f) => f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/packages/${f.dataset.pkg}`, formData(f)); toast('Package saved'); } catch (err) { toastErr(err); } }); });
   $('#newAcc').onclick = () => sheet(`<form class="stack" id="nf" style="--gap:14px"><h3 class="h3">New corporate account</h3>
     <label class="field"><span>Company name</span><input class="input" name="name" required></label><div class="grid grid-2"><label class="field"><span>VAT number</span><input class="input" name="vat_number"></label><label class="field"><span>Contact name</span><input class="input" name="contact_name"></label></div>
     <label class="field"><span>Billing email</span><input class="input" type="email" name="billing_email" required></label>
     <label class="field"><span>Package</span><select class="input" name="package_id">${p.packages.filter((x) => x.active).map((x) => `<option value="${x.id}">${esc(x.name)} — ${eur(x.monthly_price_cents, { round: true })}/month · ${x.hours_per_week} h/week</option>`).join('')}</select></label>
     <label class="field"><span>Company administrator email (receives an invitation)</span><input class="input" type="email" name="admin_email"></label>
-    <p class="muted tiny" style="margin:0">The first monthly period starts today and its invoice is generated automatically.</p><button class="btn btn-gold">Create account</button></form>`, {
-    onMount: (el, close) => { $('#nf', el).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { const r = await api('POST', '/api/admin/corporate/accounts', formData(e.target)); close(); go(`/corporate/${r.id}`); } catch (err) { toastErr(err); } }); }; },
+    <p class="muted tiny" style="margin:0">The first monthly period starts today and its invoice is generated automatically. Daarna kies je meteen de vaste uren in het weekrooster.</p><button class="btn btn-gold">Aanmaken &amp; vaste uren kiezen</button></form>`, {
+    onMount: (el, close) => { $('#nf', el).onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { const r = await api('POST', '/api/admin/corporate/accounts', formData(e.target)); close(); go(`/corporate/${r.id}/plan?new=1`); } catch (err) { toastErr(err); } }); }; },
   });
 }
 async function corporateDetail({ id }) {
   header('Corporate account', `<a class="btn btn-ghost btn-sm" href="#/corporate">${icon('back', 16)} All accounts</a>`);
   load();
-  const [s, p] = await Promise.all([api('GET', `/api/admin/corporate/accounts/${id}`), api('GET', '/api/admin/corporate/packages')]);
+  const [s, p, plan] = await Promise.all([api('GET', `/api/admin/corporate/accounts/${id}`), api('GET', '/api/admin/corporate/packages'), api('GET', `/api/admin/corporate/accounts/${id}/plan`)]);
   const a = s.account;
   view.innerHTML = `<div class="row wrap between"><div><h2 class="display" style="font-size:44px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${eur(a.monthly_price_cents)}/month · ${a.hours_per_week} h/week${a.employee_code ? ` · employee code <b class="gold">${esc(a.employee_code)}</b>` : ''}</div></div>
     <div class="row" style="gap:8px">${statusB(a.status)}<button class="btn btn-ghost btn-sm" id="renew">Renew period &amp; invoice</button></div></div>
-    <div class="grid grid-4" style="margin-top:20px">${stat('This week', `${hrs(s.balance.minutes_used)}`, `of ${hrs(s.balance.minutes_allotted)} used`)}${stat('Employees', s.employees.filter((e) => e.status === 'active').length, `${s.employees.filter((e) => e.status === 'invited').length} invited`)}${stat('Period ends', fmt.date(a.current_period_end), a.auto_renew ? 'auto-renews' : 'manual renewal')}${stat('Open invoices', s.invoices.filter((i) => i.status === 'open').length)}</div>
+    <div class="grid grid-4" style="margin-top:20px">${stat('Vaste uren per week', `${nlNum(plan.rules.reduce((t, x) => t + (hmM(x.end_time) - hmM(x.start_time)), 0) / 60)} u`, `van ${nlNum(a.hours_per_week)} u in het pakket`)}${stat('Employees', s.employees.filter((e) => e.status === 'active').length, `${s.employees.filter((e) => e.status === 'invited').length} invited`)}${stat('Period ends', fmt.date(a.current_period_end), a.auto_renew ? 'auto-renews' : 'manual renewal')}${stat('Open invoices', s.invoices.filter((i) => i.status === 'open').length)}</div>
     <div class="grid grid-2" style="margin-top:16px;align-items:start">
       <div class="stack">
         <form class="card stack" id="ed" style="--gap:12px"><span class="panel-title">Account</span>
@@ -646,13 +649,74 @@ async function corporateDetail({ id }) {
       <div class="stack">
         <div class="card"><span class="panel-title">Invoices</span><div class="list" style="margin-top:8px">${s.invoices.map((i) => `<div class="list-row"><div class="grow"><div>${esc(i.number)}</div><div class="muted tiny">${fmt.date(i.period_start)} – ${fmt.date(i.period_end)} · ${eur(i.net_cents)} + VAT ${eur(i.vat_cents)}</div></div><b style="font-weight:500">${eur(i.amount_cents)}</b>${statusB(i.status)}
           ${i.status === 'open' ? `<button class="btn btn-text small" data-inv="${i.id}" data-act="send">Email</button><button class="btn btn-text small" data-inv="${i.id}" data-act="paid">Mark paid</button><button class="btn btn-text small" data-inv="${i.id}" data-act="void">Void</button>` : ''}</div>`).join('') || '<div class="muted small">No invoices.</div>'}</div></div>
-        <div class="card"><span class="panel-title">Usage history</span><div class="list" style="margin-top:8px">${s.usage.map((u) => `<div class="list-row small"><div class="grow">${esc(u.first_name || '')} ${esc(u.last_name || '')} · ${esc(u.note || '')}<div class="muted tiny">${u.start_at ? fmt.dateTime(u.start_at) : ''} · week ${esc(u.week_start)}</div></div><span class="${u.minutes < 0 ? 'gold' : ''}">${u.minutes < 0 ? '+' : '−'}${hrs(Math.abs(u.minutes))}</span></div>`).join('') || '<div class="muted small">No usage.</div>'}</div></div>
+        <div class="card"><div class="card-head"><span class="panel-title">Vaste uren</span><a class="btn btn-gold btn-sm" href="#/corporate/${id}/plan">${icon('calendar', 14)} ${plan.rules.length ? 'Vaste uren wijzigen' : 'Vaste uren inplannen'}</a></div>
+          <div class="list">${plan.rules.length ? plan.rules.sort((x, y) => Object.keys(WD).indexOf(x.weekday) - Object.keys(WD).indexOf(y.weekday) || x.start_time.localeCompare(y.start_time)).map((x) => `<div class="list-row"><span class="grow" style="text-transform:capitalize">elke ${WD[x.weekday]}</span><span class="num">${x.start_time}–${x.end_time}</span></div>`).join('') : '<div class="muted small">Nog geen vaste uren ingepland. Klik op <b>Vaste uren inplannen</b> en duid de afgesproken uren aan in het weekrooster.</div>'}</div></div>
       </div></div>`;
   $('#ed').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('PATCH', `/api/admin/corporate/accounts/${id}`, formData(e.target)); toast('Saved'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
   $('#inv').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { try { await api('POST', `/api/admin/corporate/accounts/${id}/invite`, formData(e.target)); toast('Invitation sent'); corporateDetail({ id }); } catch (err) { toastErr(err); } }); };
   $('#renew').onclick = async () => { if (await confirmSheet({ title: 'Renew this account?', body: 'Extends the period by one month and generates a new invoice.', confirm: 'Renew' })) { await api('POST', `/api/admin/corporate/accounts/${id}/renew`, {}).catch(toastErr); corporateDetail({ id }); } };
   view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (await confirmSheet({ title: 'Remove employee?', body: 'They lose access to company hours.', confirm: 'Remove', danger: true })) { await api('POST', `/api/admin/corporate/accounts/${id}/employees/${b.dataset.rm}/remove`, {}).catch(toastErr); corporateDetail({ id }); } });
   view.querySelectorAll('[data-inv]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/corporate/invoices/${b.dataset.inv}/${b.dataset.act}`, {}).catch(toastErr); toast('Done'); corporateDetail({ id }); }));
+}
+
+/** Weekly fixed hours of one company: click or drag hours in a Mon–Sun grid; saving blocks them every week. */
+async function corporatePlan({ id }, q = {}) {
+  header('Vaste uren inplannen', `<a class="btn btn-ghost btn-sm" href="#/corporate/${id}">${icon('back', 16)} Naar het bedrijf</a>`);
+  load();
+  const P = await api('GET', `/api/admin/corporate/accounts/${id}/plan`);
+  const a = P.account; const per = P.duration_minutes / 60;
+  const sel = new Set(P.days.flatMap((d) => d.slots.filter((s) => s.mine).map((s) => `${d.weekday} ${s.time}`)));
+  const initial = new Set(sel);
+  const times = [...new Set(P.days.flatMap((d) => d.slots.map((s) => s.time)))].sort();
+  const cell = (d, t) => {
+    const s = d.slots.find((x) => x.time === t);
+    if (!s) return '<div class="wc wc-closed"></div>';
+    if (s.taken) return `<div class="wc wc-blocked" style="cursor:not-allowed" title="Al vast voor ${esc(s.taken)}"><span>${esc(s.taken)}</span></div>`;
+    return `<div class="wc wc-free" data-k="${d.weekday} ${t}" title="${WD[d.weekday]} ${t}–${s.end}"></div>`;
+  };
+  view.innerHTML = `${q.new ? `<div class="notice" style="margin-bottom:16px">${icon('check', 18)}<div class="grow small"><b>${esc(a.name)} is aangemaakt.</b> Kies nu de vaste uren die jullie samen hebben afgesproken. Ze worden elke week automatisch geblokkeerd. <a class="gold" href="#/corporate/${id}">Later inplannen</a></div></div>` : ''}
+    <div class="row wrap between" style="gap:14px;margin-bottom:16px"><div><h2 class="display" style="font-size:38px">${esc(a.name)}</h2><div class="muted">${esc(a.package_name)} · ${a.hours_per_week} u per week in het pakket</div></div>
+      <div class="plan-count"><div class="display" id="pc"></div><div class="mini-track"><i id="pbar"></i></div><div class="muted tiny" id="pmsg"></div></div></div>
+    <div class="wc-legend"><span><i class="lg wc-free"></i>Vrij</span><span><i class="lg wc-free sel" style="border:1px solid var(--gold);background:rgba(197,164,90,.22)"></i>Vaste uren ${esc(a.name)}</span><span><i class="lg wc-blocked"></i>Al vast voor iemand anders</span><span class="muted">Klik of sleep over de uren. Dit is het vaste weekrooster: het geldt voor elke week.</span></div>
+    <div class="wc-wrap"><div class="wc-grid" style="grid-template-columns:62px repeat(7, minmax(92px, 1fr))">
+      <div class="wc-h"></div>${P.days.map((d) => `<div class="wc-h"><b style="text-transform:capitalize">${WD[d.weekday]}</b></div>`).join('')}
+      ${times.map((t) => `<div class="wc-t">${t}</div>${P.days.map((d) => cell(d, t)).join('')}`).join('')}
+    </div></div>
+    <div class="wc-bar"><div class="row wrap grow" style="gap:10px">
+      <label class="field" style="width:170px"><span>Vanaf</span><input class="input" type="date" id="pFrom" value="${todayStr()}"></label>
+      <label class="field" style="width:170px"><span>Tot en met (optioneel)</span><input class="input" type="date" id="pUntil"></label>
+      <label class="field grow" style="min-width:180px"><span>Notitie (optioneel)</span><input class="input" id="pNote" value="Teamtraining"></label></div>
+      <button class="btn btn-text small" id="pReset">Ongedaan maken</button><button class="btn btn-gold" id="pSave">${icon('lock', 14)} Opslaan &amp; blokkeren</button></div>`;
+  const refresh = () => {
+    view.querySelectorAll('[data-k]').forEach((c) => c.classList.toggle('sel', sel.has(c.dataset.k)));
+    const h = sel.size * per; const goal = a.hours_per_week;
+    $('#pc').textContent = `${nlNum(h)} u / ${nlNum(goal)} u`;
+    $('#pbar').style.width = `${Math.min(100, goal ? (h / goal) * 100 : 0)}%`;
+    $('#pmsg').textContent = h < goal ? `Nog ${nlNum(goal - h)} u in te plannen` : h > goal ? `${nlNum(h - goal)} u meer dan het pakket` : 'Pakket volledig ingepland';
+    const changed = sel.size !== initial.size || [...sel].some((k) => !initial.has(k));
+    $('#pSave').disabled = !changed;
+  };
+  let drag = null;
+  view.querySelectorAll('[data-k]').forEach((c) => {
+    c.addEventListener('pointerdown', (e) => { e.preventDefault(); drag = sel.has(c.dataset.k) ? 'remove' : 'add'; sel[drag === 'add' ? 'add' : 'delete'](c.dataset.k); refresh(); });
+    c.addEventListener('pointerenter', () => { if (drag) { sel[drag === 'add' ? 'add' : 'delete'](c.dataset.k); refresh(); } });
+  });
+  window.addEventListener('pointerup', () => { drag = null; });
+  $('#pReset').onclick = () => { sel.clear(); initial.forEach((k) => sel.add(k)); refresh(); };
+  $('#pSave').onclick = (e) => busy(e.currentTarget, async () => {
+    try {
+      const hours = [...sel].map((k) => { const [weekday, time] = k.split(' '); return { weekday, time }; });
+      const r = await api('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours, valid_from: $('#pFrom').value, valid_until: $('#pUntil').value || null, note: $('#pNote').value });
+      const msg = `${r.created} tijdslot(s) geblokkeerd${r.freed ? ` · ${r.freed} vrijgegeven` : ''}`;
+      if (r.conflicts.length) {
+        sheet(`<h3 class="h3" style="font-size:24px;margin:0 0 8px">Opgeslagen — ${r.conflicts.length} uur al geboekt</h3><p class="muted small">${msg}. Deze uren waren al door klanten geboekt en zijn niet geblokkeerd. Spreek een ander uur af of verplaats de boeking:</p>
+          <div class="list">${r.conflicts.map((c) => `<a class="list-row" href="#/calendar?date=${c.date}" data-close><span class="grow" style="text-transform:capitalize">${fmt.day(dateNoon(c.date))}</span><span>${c.time}</span></a>`).join('')}</div>
+          <button class="btn btn-gold btn-block" data-close style="margin-top:14px">OK</button>`);
+      } else toast(`Vaste uren opgeslagen · ${msg}`);
+      go(`/corporate/${id}`);
+    } catch (err) { toastErr(err); }
+  });
+  refresh();
 }
 
 // ------------------------------------------------------------------ access
@@ -768,7 +832,7 @@ else {
   const routes = [
     ['/', overview], ['/calendar', calendar], ['/blocks', blocksPage], ['/bookings', bookings], ['/bookings/new', newBooking], ['/bookings/:id', bookingDetail],
     ['/customers', customers], ['/customers/:id', customerDetail], ['/finance', finance], ['/discounts', discounts],
-    ['/corporate', corporate], ['/corporate/:id', corporateDetail], ['/access', accessPage], ['/notifications', notifications], ['/messages', messages], ['/settings', settings],
+    ['/corporate', corporate], ['/corporate/:id', corporateDetail], ['/corporate/:id/plan', corporatePlan], ['/access', accessPage], ['/notifications', notifications], ['/messages', messages], ['/settings', settings],
   ].map(([p, h]) => [p, async (...a) => { try { await h(...a); } catch (err) { view.innerHTML = `<div class="notice notice-err">${esc(err.message)}</div>`; } }]);
   router(routes, renderSide)();
 }

@@ -743,6 +743,74 @@ function deleteRecurring(actor, id) {
     return { freed: n };
   });
 }
+/**
+ * Weekly pattern of a company's fixed hours, for the "Vaste uren inplannen" planner: per weekday the bookable hours,
+ * which of them belong to this company's rules, and which are already fixed for someone else.
+ */
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const toHM = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function patternSlots(wd) {
+  const hours = getSetting('opening_hours')[wd];
+  const b = getSetting('booking');
+  if (!hours || hours.closed) return [];
+  const out = [];
+  for (let m = hm(hours.open); m + b.duration_minutes <= hm(hours.close); m += b.slot_interval_minutes) out.push({ time: toHM(m), end: toHM(m + b.duration_minutes), m });
+  return out;
+}
+function companyPattern(companyId) {
+  const a = get(`SELECT a.id, a.name, a.status, p.name package_name, p.hours_per_week FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?`, companyId);
+  if (!a) fail(404, 'Not found');
+  const rules = all('SELECT b.*, c.name company FROM recurring_blocks b LEFT JOIN corporate_accounts c ON c.id=b.corporate_account_id WHERE b.active=1');
+  const days = WEEKDAYS.map((wd) => ({
+    weekday: wd,
+    slots: patternSlots(wd).map((s) => {
+      const r = rules.filter((x) => x.weekday === wd && s.m >= hm(x.start_time) && s.m < hm(x.end_time));
+      const mine = r.find((x) => x.corporate_account_id === a.id);
+      const other = r.find((x) => x.corporate_account_id !== a.id);
+      return { time: s.time, end: s.end, mine: !!mine, taken: other ? (other.company || 'Geblokkeerd') : null };
+    }),
+  }));
+  const mine = rules.filter((x) => x.corporate_account_id === a.id);
+  return { account: a, days, rules: mine, duration_minutes: getSetting('booking').duration_minutes, valid_from: mine.length ? mine.map((x) => x.valid_from).sort()[0] : null };
+}
+/**
+ * Save a company's weekly fixed hours. `hours` = [{weekday, time}] is the complete new pattern: rules that are still
+ * fully selected stay, the others stop (their future occurrences are freed), new hours become new rules that are
+ * blocked straight away up to the booking horizon.
+ */
+function saveCompanyPattern(actor, companyId, b = {}) {
+  const P = companyPattern(companyId);
+  const want = new Set();
+  for (const h of Array.isArray(b.hours) ? b.hours : []) {
+    const d = P.days.find((x) => x.weekday === h?.weekday);
+    const s = d && d.slots.find((x) => x.time === h.time);
+    if (!s) fail(400, 'This time is outside opening hours or not on the booking grid', 'invalid_slot');
+    if (s.taken) fail(409, `${h.time} is already fixed for ${s.taken}`, 'slot_taken');
+    want.add(`${h.weekday} ${h.time}`);
+  }
+  const slotsIn = (r) => P.days.find((d) => d.weekday === r.weekday).slots.filter((s) => hm(s.time) >= hm(r.start_time) && hm(s.time) < hm(r.end_time));
+  const keep = P.rules.filter((r) => { const ss = slotsIn(r); return ss.length && ss.every((s) => want.has(`${r.weekday} ${s.time}`)); });
+  const stop = P.rules.filter((r) => !keep.includes(r));
+  const covered = new Set(keep.flatMap((r) => slotsIn(r).map((s) => `${r.weekday} ${s.time}`)));
+  const res = { created: 0, freed: 0, rules_added: 0, rules_stopped: stop.length, conflicts: [] };
+  for (const r of stop) res.freed += deleteRecurring(actor, r.id).freed;
+  for (const d of P.days) {
+    let cur = null;
+    const flush = () => {
+      if (!cur) return;
+      const x = createRecurring(actor, { weekdays: [d.weekday], start_time: cur.start, end_time: cur.end, corporate_account_id: companyId, valid_from: b.valid_from, valid_until: b.valid_until, note: b.note });
+      res.created += x.created; res.conflicts.push(...x.conflicts); res.rules_added++; cur = null;
+    };
+    for (const s of d.slots) {
+      const k = `${d.weekday} ${s.time}`;
+      if (!want.has(k) || covered.has(k)) { flush(); continue; }
+      if (cur && hm(s.time) <= hm(cur.end)) cur.end = s.end; else { flush(); cur = { start: s.time, end: s.end }; }
+    }
+    flush();
+  }
+  audit(actor.id, 'admin.company_pattern', 'corporate_account', companyId, { hours: want.size, added: res.rules_added, stopped: res.rules_stopped });
+  return { ...res, pattern: companyPattern(companyId) };
+}
 /** Remove one blocked slot (frees the time again). */
 function unblock(actor, id) {
   return tx(() => {
@@ -854,5 +922,5 @@ function myBookings(userId) {
 module.exports = {
   daySlots, getAvailability, openSessions, quote, createBooking, joinShared, confirmPayment, markPaymentSucceeded,
   expireHolds, abandonPayment, cancellationPreview, cancelParticipant, cancelReservation, moveReservation,
-  updateReservationMeta, blockSlot, blockRange, blockMany, unblockMany, materializeRecurring, createRecurring, deleteRecurring, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
+  updateReservationMeta, blockSlot, blockRange, blockMany, unblockMany, materializeRecurring, createRecurring, deleteRecurring, companyPattern, saveCompanyPattern, unblock, companyOf, checkLoyalty, startTopup, adjustWallet, cashOutWallet, sendReminders, reservationDetail, myBookings, refundPercent, runEffects, addDays,
 };

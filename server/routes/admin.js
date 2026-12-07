@@ -555,9 +555,17 @@ r.get('/corporate/accounts', (req, res) => {
   res.json({
     accounts: all(`SELECT a.*, p.name package_name, p.monthly_price_cents, p.hours_per_week,
       (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='active') employees,
-      (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='invited') invited
+      (SELECT COUNT(*) FROM corporate_employees e WHERE e.corporate_account_id=a.id AND e.status='invited') invited,
+      (SELECT COALESCE(SUM((CAST(substr(end_time,1,2) AS INTEGER)*60 + CAST(substr(end_time,4,2) AS INTEGER)) - (CAST(substr(start_time,1,2) AS INTEGER)*60 + CAST(substr(start_time,4,2) AS INTEGER))),0)
+         FROM recurring_blocks b WHERE b.corporate_account_id=a.id AND b.active=1) planned_minutes_per_week
       FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id ORDER BY a.created_at DESC`).map((a) => ({ ...a, balance: C.balance(a.id, today) })),
   });
+});
+/** Weekly fixed hours of a company (planner) and saving that pattern as recurring blocks. */
+r.get('/corporate/accounts/:id/plan', (req, res) => { res.json(B.companyPattern(Number(req.params.id))); });
+r.put('/corporate/accounts/:id/plan', (req, res) => {
+  const b = req.body || {};
+  res.json(B.saveCompanyPattern(req.user, Number(req.params.id), { hours: b.hours, valid_from: b.valid_from, valid_until: b.valid_until || null, note: clean(b.note, 200) }));
 });
 r.post('/corporate/accounts', wrap(async (req, res) => {
   const b = req.body || {};

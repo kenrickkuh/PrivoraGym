@@ -504,6 +504,27 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   r = await admin('DELETE', `/api/admin/recurring-blocks/${ruleId}`);
   assert.ok(r.body.freed >= 1);
   assert.equal((await slotOf(outsider, next, 18)).status, 'available');
+  // 4. weekly planner of a company: select hours, save -> recurring company blocks; change the pattern later
+  const wdB = util.weekdayOf(dB);
+  let plan = (await admin('GET', `/api/admin/corporate/accounts/${accId}/plan`)).body;
+  assert.equal(plan.days.length, 7);
+  r = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '16:00' }, { weekday: wdB, time: '17:00' }], note: 'Team' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.rules_added, 1, 'two adjacent hours become one rule');
+  assert.equal(r.body.pattern.rules[0].start_time, '16:00'); assert.equal(r.body.pattern.rules[0].end_time, '18:00');
+  assert.equal((await slotOf(emp, dB, 17)).status, 'booked');
+  // shrink to 16:00 only: the old rule stops, a new one is made
+  r = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '16:00' }] });
+  assert.equal(r.body.rules_stopped, 1); assert.equal(r.body.rules_added, 1);
+  assert.equal((await slotOf(outsider, dB, 17)).status, 'available');
+  assert.equal((await slotOf(outsider, dB, 16)).status, 'booked');
+  // an hour fixed for someone else cannot be selected
+  const other = await admin('POST', '/api/admin/recurring-blocks', { weekdays: [wdB], start_time: '20:00', end_time: '21:00' });
+  r = await admin('PUT', `/api/admin/corporate/accounts/${accId}/plan`, { hours: [{ weekday: wdB, time: '20:00' }] });
+  assert.equal(r.status, 409);
+  await admin('DELETE', `/api/admin/recurring-blocks/${other.body.ids[0]}`);
+  plan = (await admin('GET', '/api/admin/corporate/accounts')).body.accounts.find((x) => x.id === accId);
+  assert.equal(plan.planned_minutes_per_week, 60);
   // customers cannot use these endpoints
   assert.equal((await outsider('POST', '/api/admin/block-range', { date: dB, from: '11:00', to: '12:00' })).status, 403);
 });
