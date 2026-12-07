@@ -154,3 +154,10 @@ button.hist-row:hover { background: #161616; }
 .wc-bar { position: sticky; bottom: 14px; margin-top: 14px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; border-radius: 14px; background: #161616; border: 1px solid rgba(197,164,90,.45); box-shadow: var(--shadow); z-index: 6; }
 .plan-count { min-width: 240px; display: grid; gap: 6px; text-align: right; }
 .plan-count .display { font-size: 30px; }
+.inc-tile { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; background: #121212; display: grid; gap: 6px; }
+.inc-tile .display { font-size: 34px; line-height: 1.1; }
+.inc-tile.vat { border-color: #3a3a3a; background: repeating-linear-gradient(135deg, #141414 0 8px, #181818 8px 16px); }
+.inc-tile.net { border-color: rgba(197,164,90,.45); background: rgba(197,164,90,.06); }
+.inc-total td { border-top: 1px solid #3a3a3a; }
+@media (max-width: 640px) { .inc-table .table { min-width: 0 !important; } .inc-table th, .inc-table td { padding: 10px 6px !important; font-size: 13px; } .inc-table td .tiny { display: none; } .inc-tile .display { font-size: 28px; } }
+@media (max-width: 640px) { .inc-table { overflow-x: auto; } .inc-table th { letter-spacing: .04em !important; font-size: 10px !important; } .inc-table th, .inc-table td { padding: 9px 4px !important; font-size: 12px; } .inc-table td:first-child, .inc-table th:first-child { padding-left: 0 !important; } .inc-table td:last-child, .inc-table th:last-child { padding-right: 0 !important; } }

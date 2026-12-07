@@ -549,3 +549,21 @@ test('blocking: day range, fixed company session, week calendar, recurring weekl
   // customers cannot use these endpoints
   assert.equal((await outsider('POST', '/api/admin/block-range', { date: dB, from: '11:00', to: '12:00' })).status, 403);
 });
+
+test('income overview: individual + companies = total, VAT split per period', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const o = (await admin('GET', '/api/admin/overview')).body;
+  for (const k of ['weeks', 'months', 'quarters', 'years']) {
+    assert.ok(o.income[k].length >= 2);
+    for (const x of o.income[k]) {
+      for (const f of ['gross_cents', 'vat_cents', 'net_cents']) assert.equal(x.individual[f] + x.corporate[f], x.total[f], `${k} ${x.label} ${f}`);
+      assert.equal(x.total.gross_cents - x.total.vat_cents, x.total.net_cents);
+    }
+  }
+  const cur = o.income.months[o.income.months.length - 1];
+  assert.equal(cur.current, true);
+  assert.equal(cur.total.net_cents, o.month_revenue.net_cents);
+  assert.equal(cur.total.vat_cents, o.month_revenue.vat_cents);
+  assert.ok(o.income.years[1].total.gross_cents >= cur.total.gross_cents);
+});

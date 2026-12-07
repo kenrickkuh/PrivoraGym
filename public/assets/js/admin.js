@@ -102,6 +102,36 @@ function drawGoalPeriod(G, kind, i) {
   document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'week' && +b.dataset.w === i));
   document.querySelectorAll('#monthList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'month' && +b.dataset.m === i));
 }
+/** Income & VAT: individual vs company income, each incl. VAT = VAT to pay + income excl. VAT. */
+const INC_KINDS = [['weeks', 'Week'], ['months', 'Maand'], ['quarters', 'Kwartaal'], ['years', 'Jaar']];
+const MONTHS_NL = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+function incLabel(kind, x) {
+  if (kind === 'weeks') { const e = addDays(x.label, 6); return `Week ${fmt.dom(dateNoon(x.label))} – ${fmt.dom(dateNoon(e))} ${MONTHS_NL[Number(e.slice(5, 7)) - 1].slice(0, 3)}`; }
+  if (kind === 'months') { const n = MONTHS_NL[Number(x.label.slice(5, 7)) - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${x.label.slice(0, 4)}`; }
+  if (kind === 'quarters') return `${x.label.slice(-1)}e kwartaal ${x.label.slice(0, 4)}`;
+  return x.label;
+}
+function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
+  const el = $('#income'); if (!el) return;
+  const list = I[kind]; const x = list[i];
+  const row = (name, sub, v, cls = '') => `<tr class="${cls}"><td>${name}${sub ? `<div class="muted tiny">${sub}</div>` : ''}</td><td class="r num">${eur(v.gross_cents)}</td><td class="r num">${eur(v.vat_cents)}</td><td class="r num gold">${eur(v.net_cents)}</td></tr>`;
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Inkomsten &amp; btw</span>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${INC_KINDS.map(([k, l]) => `<button data-ik="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="icon-btn" data-step="-1" ${i ? '' : 'disabled'} aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:150px;text-align:center"><span>${incLabel(kind, x)}</span>${x.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-step="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
+    <div class="grid grid-3" style="gap:12px;margin:6px 0 16px">
+      <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">alles wat klanten en bedrijven betaalden</div></div>
+      <div class="inc-tile vat"><div class="muted tiny eyebrow">Btw · af te dragen</div><div class="display">${eur(x.total.vat_cents, { round: true })}</div><div class="muted tiny">zet dit apart voor de btw-aangifte</div></div>
+      <div class="inc-tile net"><div class="muted tiny eyebrow">Jouw inkomsten (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">wat van jou is, vóór kosten</div></div>
+    </div>
+    <div class="table-wrap inc-table" style="border:0"><table class="table"><thead><tr><th></th><th class="r">Incl. btw</th><th class="r">Btw</th><th class="r">Excl. btw</th></tr></thead><tbody>
+      ${row('Individueel', 'sessies en open sessies, na terugbetalingen', x.individual)}
+      ${row('Bedrijven', 'betaalde pakketfacturen', x.corporate)}
+      ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
+    </tbody></table></div>
+    <p class="muted tiny" style="margin:10px 0 0">Geteld op de dag dat het geld binnenkomt: boekingen op boekingsdatum, bedrijven op de betaaldatum van de factuur. Wallet-opwaarderingen tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
+  el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
+  el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
+}
 function initGoals(G) {
   drawGoalPeriod(G, 'week', G.weeks.length - 1);
   const jump = () => $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -166,6 +196,7 @@ async function overview() {
   if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
+    <div class="card" id="income" style="margin-bottom:16px"></div>
     ${goalsPanel(o.goals)}
     <div class="grid grid-4">
       ${stat('Revenue this month', eur(m.gross_cents, { round: true }), `${eur(m.net_cents)} excl. VAT · ${eur(m.vat_cents)} VAT`)}
@@ -195,6 +226,7 @@ async function overview() {
         <div class="kv"><span>Open wallet balances (prepaid)</span><span>${eur(o.wallet.outstanding_cents)}</span></div>
         <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
     </div>`;
+  drawIncome(o.income);
   initGoals(o.goals);
   barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
   const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')).filter((h) => +h >= 6 && +h <= 22);

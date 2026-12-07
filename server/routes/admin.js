@@ -46,7 +46,29 @@ function revenueBetween(from, to) {
   return {
     gross_cents: gross, vat_cents: vat, net_cents: gross - vat,
     sessions_cents: sessions, individual_cents: sessions - ref.gross, corporate_cents: corp.gross, refunds_cents: ref.gross,
+    individual_vat_cents: pay.vat - settled.vat - ref.vat, corporate_vat_cents: corp.vat,
   };
+}
+/**
+ * Income overview for the dashboard: what came in, split into individual sessions and company packages, each as
+ * received (incl. VAT) = VAT to pay to the tax office + income excl. VAT (the owner's money). Per week, month,
+ * quarter (VAT return) and year, with previous periods to browse.
+ */
+function incomeOverview(now = Date.now()) {
+  const p = parts(now); const pad = (n) => String(n).padStart(2, '0');
+  const split = (from, to) => {
+    const r = revenueBetween(from, Math.min(to, now + 1));
+    const part = (g, v) => ({ gross_cents: g, vat_cents: v, net_cents: g - v });
+    return { from, to, current: from <= now && now < to, individual: part(r.individual_cents, r.individual_vat_cents), corporate: part(r.corporate_cents, r.corporate_vat_cents), total: part(r.gross_cents, r.vat_cents) };
+  };
+  const ym = (y, m) => { while (m < 1) { m += 12; y -= 1; } while (m > 12) { m -= 12; y += 1; } return `${y}-${pad(m)}-01`; };
+  const ws = weekStart(localDate(now));
+  const weeks = Array.from({ length: 12 }, (_, i) => { const d = addDays(ws, -7 * (11 - i)); return { label: d, ...split(localToUtc(d, 0), localToUtc(addDays(d, 7), 0)) }; });
+  const months = Array.from({ length: 12 }, (_, i) => { const m = p.m - (11 - i); const f = ym(p.y, m); return { label: f.slice(0, 7), ...split(localToUtc(f, 0), localToUtc(ym(p.y, m + 1), 0)) }; });
+  const q0 = Math.floor((p.m - 1) / 3) * 3 + 1;
+  const quarters = Array.from({ length: 6 }, (_, i) => { const m = q0 - 3 * (5 - i); const f = ym(p.y, m); return { label: `${f.slice(0, 4)} Q${Math.floor((Number(f.slice(5, 7)) - 1) / 3) + 1}`, ...split(localToUtc(f, 0), localToUtc(ym(p.y, m + 3), 0)) }; });
+  const years = [p.y - 1, p.y].map((y) => ({ label: String(y), ...split(localToUtc(`${y}-01-01`, 0), localToUtc(`${y + 1}-01-01`, 0)) }));
+  return { weeks, months, quarters, years };
 }
 function walletStats() {
   const ms = monthStart(Date.now());
@@ -158,6 +180,7 @@ r.get('/overview', (req, res) => {
       FROM reservations r WHERE r.status='confirmed' AND r.type != 'blocked' AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at`, t0, t1),
     upcoming_count: get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at > ?", now).n,
     month_revenue: revenueBetween(ms, now + 1),
+    income: incomeOverview(now),
     customers: get("SELECT COUNT(*) n FROM users WHERE role != 'admin'").n,
     new_customers_30d: get("SELECT COUNT(*) n FROM users WHERE role != 'admin' AND created_at > ?", now - 30 * 864e5).n,
     corporate_clients: get("SELECT COUNT(*) n FROM corporate_accounts WHERE status='active'").n,

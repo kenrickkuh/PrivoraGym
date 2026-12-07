@@ -61,6 +61,10 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Fixed until the company cancels:** a company's fixed hours have no end date and stand in the calendar a year ahead (rolled forward hourly). They cannot be released from the calendar, the day planner or Vaste blokkeringen (`company_fixed`). Clicking them opens the company planner, where the agreed pattern can be changed. When the company account is set to *cancelled* (opgezegd), all its rules stop and every future company hour is freed.
 - **Vaste blokkeringen:** weekly rules (e.g. every Tuesday and Thursday 12:00–14:00 for company X, optional start and end date). Occurrences are stored as blocked slots up to the booking horizon and rolled forward hourly. Slots that were already booked are skipped and listed. Releasing one occurrence keeps it free; stopping a rule frees all its future occurrences (bookings already made stay). The card *Vaste uren per bedrijf* compares the planned weekly hours with each company's package.
 
+## Income & VAT (admin overview)
+
+The overview opens with **Inkomsten & btw**: everything that came in, per week, month, quarter (VAT return) or year, with previous periods to browse. Three figures: received (incl. VAT), VAT to set aside and pay to the tax office, and the owner's income excl. VAT. A table splits them into **Individueel** (sessions and open sessions, after refunds, dated on the booking day) and **Bedrijven** (paid package invoices, dated on the payment day). Wallet top-ups only count once they are spent on a booking.
+
 ## Revenue goals (admin overview)
 
 The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month:
