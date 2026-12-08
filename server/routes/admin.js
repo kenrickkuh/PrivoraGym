@@ -56,11 +56,8 @@ function revenueBetween(from, to) {
  */
 function incomeOverview(now = Date.now()) {
   const p = parts(now); const pad = (n) => String(n).padStart(2, '0');
-  const split = (from, to) => {
-    const r = revenueBetween(from, Math.min(to, now + 1));
-    const part = (g, v) => ({ gross_cents: g, vat_cents: v, net_cents: g - v });
-    return { from, to, current: from <= now && now < to, individual: part(r.individual_cents, r.individual_vat_cents), corporate: part(r.corporate_cents, r.corporate_vat_cents), total: part(r.gross_cents, r.vat_cents) };
-  };
+  // same figures as Finance (sales journal): bookings on the day they are paid, company invoices on the invoice date
+  const split = (from, to) => ({ from, to, current: from <= now && now < to, ...salesSummary(from, Math.min(to, now + 1)) });
   const ym = (y, m) => { while (m < 1) { m += 12; y -= 1; } while (m > 12) { m -= 12; y += 1; } return `${y}-${pad(m)}-01`; };
   const ws = weekStart(localDate(now));
   const weeks = Array.from({ length: 12 }, (_, i) => { const d = addDays(ws, -7 * (11 - i)); return { label: d, ...split(localToUtc(d, 0), localToUtc(addDays(d, 7), 0)) }; });
@@ -124,28 +121,32 @@ function rate(value, steps, bad, unit) {
 /**
  * Earnings (opbrengst) for the dashboard, all EXCLUDING VAT:
  * - private: bookings by customers, dated on the day of the session (future sessions included), after refunds;
- * - companies: every fixed company hour in the planning has one fixed value: the package price per year ÷ the package
- *   hours per year (monthly price × 12 ÷ (hours per week × 52)), counted on its day. A company that plans all its
- *   package hours thus adds exactly its package price over the year; a plan that is not (yet) complete counts for less.
+ * - companies: a company that took a package brings its package price, every month, as long as it is a customer
+ *   (from its start day; a cancelled company until the end of its last paid period). Per day that is the monthly price
+ *   ÷ the days of that month, so a whole month is exactly the package price. Its fixed hours give the hours.
  * Everything booked or planned counts at once, whether the day has passed or not. Payment status is shown separately.
  */
-function companyHourValue(accountId, vatBp = S.getSetting('pricing').vat_rate_bp) {
-  const p = get('SELECT p.monthly_price_cents c, p.hours_per_week h FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', accountId);
-  if (!p || !p.h) return { net: 0, vat: 0 };
-  const { net, vat } = vatSplit(p.c, vatBp);
-  const f = 12 / (52 * p.h);
-  return { net: net * f, vat: vat * f };
-}
-function companyAccrual(from, to) {
-  const blocks = all(`SELECT r.start_at, r.end_at, r.corporate_account_id acc FROM reservations r
-    WHERE r.type='blocked' AND r.status='confirmed' AND r.corporate_account_id IS NOT NULL AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at`, from, to);
+function companyPackages(from, to) {
   const vatBp = S.getSetting('pricing').vat_rate_bp;
-  const cache = new Map();
-  const val = (id) => { if (!cache.has(id)) cache.set(id, companyHourValue(id, vatBp)); return cache.get(id); };
-  return blocks.map((b) => {
-    const v = val(b.acc); const min = (b.end_at - b.start_at) / 60000;
-    return { ...b, minutes: min, net_cents: Math.round((v.net * min) / 60), vat_cents: Math.round((v.vat * min) / 60) };
-  });
+  const accs = all(`SELECT a.id, a.status, a.created_at, a.current_period_end, p.monthly_price_cents c,
+      (SELECT MIN(period_start) FROM corporate_invoices i WHERE i.corporate_account_id=a.id) first_start
+    FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id`).map((a) => ({
+    ...a, ...vatSplit(a.c, vatBp), start: localDate(Math.min(a.created_at, a.first_start || a.created_at)), end: a.status === 'cancelled' ? localDate(a.current_period_end) : null,
+  }));
+  let net = 0; let vat = 0; const seen = new Set();
+  for (let d = localDate(from); localToUtc(d, 0) < to; d = addDays(d, 1)) {
+    const y = +d.slice(0, 4); const m = +d.slice(5, 7); const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    for (const a of accs) {
+      if (d < a.start || (a.end && d >= a.end)) continue;
+      net += a.net / dim; vat += a.vat / dim; seen.add(a.id);
+    }
+  }
+  return { net_cents: Math.round(net), vat_cents: Math.round(vat), companies: seen.size };
+}
+/** Fixed company hours in the period (from the planning). */
+function companyHours(from, to) {
+  return get(`SELECT COALESCE(SUM((end_at - start_at) / 60000), 0) n FROM reservations
+    WHERE type='blocked' AND status='confirmed' AND corporate_account_id IS NOT NULL AND start_at >= ? AND start_at < ?`, from, to).n / 60;
 }
 /** Private bookings dated on the SESSION day (also future sessions): paid amount, minus open-session settlements and refunds. */
 function privateBySession(from, to) {
@@ -159,9 +160,8 @@ function privateBySession(from, to) {
 /** Everything booked or planned in the period counts, on the day of the session, whether that day has passed or not. */
 function earnings(from, to) {
   const priv = privateBySession(from, to);
-  const acc = companyAccrual(from, to);
-  const sum = (k) => acc.reduce((t, x) => t + x[k], 0);
-  const company = { net_cents: sum('net_cents'), vat_cents: sum('vat_cents'), hours: sum('minutes') / 60 };
+  const pk = companyPackages(from, to);
+  const company = { net_cents: pk.net_cents, vat_cents: pk.vat_cents, hours: companyHours(from, to), companies: pk.companies };
   company.gross_cents = company.net_cents + company.vat_cents;
   return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents };
 }
@@ -179,6 +179,8 @@ function earningsView(kind, date, now = Date.now()) {
       private_hours: e.private.hours, company_hours: e.company.hours, future: localToUtc(d, 0) > now });
   }
   const totals = earnings(localToUtc(fromD, 0), localToUtc(toD, 0));
+  // per-day package shares are rounded: put the rounding difference on the last day, so the days add up to the total
+  if (days.length) days[days.length - 1].company_net_cents += totals.company.net_cents - days.reduce((t, d) => t + d.company_net_cents, 0);
   const per = kind === 'month' ? 'month_cents' : 'week_cents';
   const scale = kind === 'day' ? 1 / g.open_days_per_week : 1;
   label = kind;
@@ -501,6 +503,101 @@ r.get('/finance', (req, res) => {
     vat_quarters: vatQuarters(),
     sessions: sessionRevenue(),
   });
+});
+/**
+ * Accounting (boekhouding) for a month, quarter or year:
+ * - sales journal: booking payments (date paid), company invoices (invoice date), credit lines for refunds and
+ *   open-session corrections (date of the refund) — the basis for the VAT return;
+ * - VAT return grids (Belgium, indicative): 01/02/03 = base at 6/12/21%, 54 = VAT due, 49/64 = credit notes;
+ * - money in and out (Stripe and bank), the customer wallet balance (prepaid, owed to customers) and open invoices.
+ */
+const REASON_NL = { cancellation: 'Annulering', shared_rebalance: 'Correctie open sessie', admin: 'Terugbetaling door beheer', late_payment: 'Te late betaling' };
+function accountingPeriod(kind, date) {
+  const y = +date.slice(0, 4); const m = +date.slice(5, 7); const pad = (n) => String(n).padStart(2, '0');
+  const ym = (yy, mm) => { while (mm > 12) { mm -= 12; yy++; } while (mm < 1) { mm += 12; yy--; } return `${yy}-${pad(mm)}-01`; };
+  if (kind === 'year') return { kind, from: `${y}-01-01`, to: `${y + 1}-01-01`, label: String(y), prev: `${y - 1}-01-01`, next: `${y + 1}-01-01` };
+  if (kind === 'quarter') { const q = Math.floor((m - 1) / 3); const f = ym(y, q * 3 + 1); return { kind, from: f, to: ym(y, q * 3 + 4), label: `${q + 1}e kwartaal ${y}`, prev: ym(y, q * 3 - 2), next: ym(y, q * 3 + 4) }; }
+  const f = ym(y, m); return { kind: 'month', from: f, to: ym(y, m + 1), label: f.slice(0, 7), prev: ym(y, m - 1), next: ym(y, m + 1) };
+}
+function salesLines(from, to) {
+  const name = (f, l, e) => `${f || ''} ${l || ''}`.trim() || e || '—';
+  const lines = [];
+  for (const x of all(`SELECT p.reference, COALESCE(p.paid_at, p.created_at) at, p.amount_cents g, p.vat_cents v, p.net_cents n, p.vat_rate_bp bp, p.provider, p.mode, p.is_sample,
+      r.reference res, r.start_at, r.type rtype, pr.first_name, pr.last_name, u.email FROM payments p LEFT JOIN reservations r ON r.id=p.reservation_id
+      LEFT JOIN users u ON u.id=p.user_id LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id
+      WHERE p.kind='booking' AND p.status IN ('succeeded','refunded','partially_refunded') AND COALESCE(p.paid_at, p.created_at) >= ? AND COALESCE(p.paid_at, p.created_at) < ?`, from, to)) {
+    lines.push({ date: x.at, doc: x.reference, kind: 'private', customer: name(x.first_name, x.last_name, x.email), text: `${x.rtype === 'shared' ? 'Open sessie' : 'Privésessie'} ${x.start_at ? `${localDate(x.start_at)} ${localTime(x.start_at)}` : ''} · ${x.res || ''}`.trim(),
+      net_cents: x.n, vat_cents: x.v, gross_cents: x.g, vat_rate_bp: x.bp, paid_via: x.provider === 'wallet' ? 'tegoed' : x.provider === 'manual' ? 'manueel' : 'kaart', test: x.mode === 'test' || !!x.is_sample });
+  }
+  for (const x of all(`SELECT i.number, i.created_at, i.amount_cents g, i.vat_cents v, i.net_cents n, i.vat_rate_bp bp, i.status, i.paid_at, i.period_start, i.period_end, i.is_sample, a.name, a.vat_number, p.name pkg
+      FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id LEFT JOIN corporate_packages p ON p.id=i.package_id
+      WHERE i.status != 'void' AND i.created_at >= ? AND i.created_at < ?`, from, to)) {
+    lines.push({ date: x.created_at, doc: x.number, kind: 'company', customer: x.name, vat_number: x.vat_number, text: `Pakket ${x.pkg || ''} · ${localDate(x.period_start)} – ${localDate(x.period_end)}`,
+      net_cents: x.n, vat_cents: x.v, gross_cents: x.g, vat_rate_bp: x.bp, paid: x.status === 'paid', paid_at: x.paid_at, test: !!x.is_sample });
+  }
+  for (const x of all(`SELECT f.created_at, f.amount_cents g, f.vat_cents v, f.net_cents n, f.reason, f.provider_refund_id, p.reference, p.vat_rate_bp bp, p.mode, p.is_sample, pr.first_name, pr.last_name, u.email
+      FROM refunds f JOIN payments p ON p.id=f.payment_id LEFT JOIN users u ON u.id=p.user_id LEFT JOIN customer_profiles pr ON pr.user_id=p.user_id
+      WHERE p.kind='booking' AND (f.reason IN ${SETTLED} OR f.reason IN ${REAL_REFUNDS}) AND f.status IN ('succeeded','pending') AND f.created_at >= ? AND f.created_at < ?`, from, to)) {
+    lines.push({ date: x.created_at, doc: `CN-${x.reference}`, kind: 'credit', customer: name(x.first_name, x.last_name, x.email), text: `${REASON_NL[x.reason] || x.reason} · bij ${x.reference}${x.provider_refund_id === 'wallet' ? ' · naar tegoed' : ''}`,
+      net_cents: -x.n, vat_cents: -x.v, gross_cents: -x.g, vat_rate_bp: x.bp, test: x.mode === 'test' || !!x.is_sample });
+  }
+  lines.sort((a, b) => a.date - b.date);
+  return lines;
+}
+const sumLines = (arr) => arr.reduce((t, x) => ({ net_cents: t.net_cents + x.net_cents, vat_cents: t.vat_cents + x.vat_cents, gross_cents: t.gross_cents + x.gross_cents, n: t.n + 1 }), { net_cents: 0, vat_cents: 0, gross_cents: 0, n: 0 });
+/** Sales of a period split into private (bookings minus their credit notes) and companies (invoices). */
+function salesSummary(from, to) {
+  const L = salesLines(from, to);
+  const priv = sumLines(L.filter((x) => x.kind !== 'company'));
+  const comp = sumLines(L.filter((x) => x.kind === 'company'));
+  const paid = L.filter((x) => x.kind === 'company' && x.paid).reduce((t, x) => t + x.gross_cents, 0);
+  return { individual: priv, corporate: { ...comp, paid_gross_cents: paid }, total: sumLines(L) };
+}
+function accounting(kind, date) {
+  const P = accountingPeriod(kind, date);
+  const from = localToUtc(P.from, 0); const to = localToUtc(P.to, 0);
+  const lines = salesLines(from, to);
+  const sum = (arr) => arr.reduce((t, x) => ({ net_cents: t.net_cents + x.net_cents, vat_cents: t.vat_cents + x.vat_cents, gross_cents: t.gross_cents + x.gross_cents, n: t.n + 1 }), { net_cents: 0, vat_cents: 0, gross_cents: 0, n: 0 });
+  const by = { private: sum(lines.filter((x) => x.kind === 'private')), company: sum(lines.filter((x) => x.kind === 'company')), credit: sum(lines.filter((x) => x.kind === 'credit')) };
+  const total = sum(lines);
+  // VAT return grids (indicative)
+  const grid = { '01': 0, '02': 0, '03': 0, 49: 0, 54: 0, 64: 0 };
+  for (const x of lines) {
+    if (x.kind === 'credit') { grid[49] -= x.net_cents; grid[64] -= x.vat_cents; continue; }
+    const g = x.vat_rate_bp === 600 ? '01' : x.vat_rate_bp === 1200 ? '02' : '03';
+    grid[g] += x.net_cents; grid[54] += x.vat_cents;
+  }
+  // money in and out
+  const cardIn = get(`SELECT COALESCE(SUM(amount_cents),0) g, COUNT(*) n FROM payments WHERE provider IN ('stripe','test') AND kind IN ('booking','wallet_topup') AND status IN ('succeeded','refunded','partially_refunded') AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?`, from, to);
+  const bankIn = get(`SELECT COALESCE(SUM(amount_cents),0) g, COUNT(*) n FROM corporate_invoices WHERE status='paid' AND paid_at >= ? AND paid_at < ?`, from, to);
+  const cardOut = get(`SELECT COALESCE(SUM(f.amount_cents),0) g, COUNT(*) n FROM refunds f JOIN payments p ON p.id=f.payment_id WHERE p.provider IN ('stripe','test') AND COALESCE(f.provider_refund_id,'') != 'wallet' AND f.status='succeeded' AND f.created_at >= ? AND f.created_at < ?`, from, to);
+  const otherIn = get(`SELECT COALESCE(SUM(amount_cents),0) g, COUNT(*) n FROM payments WHERE provider='manual' AND kind IN ('booking','wallet_topup') AND status IN ('succeeded','refunded','partially_refunded') AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?`, from, to);
+  const money = { card_in_cents: cardIn.g, card_in_n: cardIn.n, bank_in_cents: bankIn.g, bank_in_n: bankIn.n, other_in_cents: otherIn.g, other_in_n: otherIn.n, card_out_cents: cardOut.g, card_out_n: cardOut.n, net_cents: cardIn.g + bankIn.g + otherIn.g - cardOut.g };
+  // customer wallet (prepaid balance = a debt to customers until it is spent)
+  const wt = (type) => get('SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE type=? AND created_at >= ? AND created_at < ?', type, from, to).n;
+  const wallet = { opening_cents: get('SELECT COALESCE(SUM(amount_cents),0) n FROM wallet_transactions WHERE created_at < ?', from).n,
+    topup_cents: wt('topup'), booking_cents: wt('booking'), refund_cents: wt('refund'), adjustment_cents: wt('adjustment'), cashout_cents: wt('cashout') };
+  wallet.closing_cents = wallet.opening_cents + wallet.topup_cents + wallet.booking_cents + wallet.refund_cents + wallet.adjustment_cents + wallet.cashout_cents;
+  const open = all(`SELECT i.*, a.name company FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id WHERE i.status='open' ORDER BY i.due_at`).map((i) => C.withState(i));
+  return { period: P, lines, by, total, vat_grid: grid, vat_payable_cents: grid[54] - grid[64], money, wallet, open_invoices: open,
+    has_test: lines.some((x) => x.test) };
+}
+r.get('/accounting', (req, res) => {
+  const kind = ['month', 'quarter', 'year'].includes(req.query.kind) ? req.query.kind : 'month';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(req.query.date || '') ? req.query.date : localDate(Date.now());
+  const A = accounting(kind, date);
+  if (req.query.format === 'csv') {
+    const c = (v) => { const t = String(v ?? ''); return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const e = (n) => (n / 100).toFixed(2).replace('.', ',');
+    const KIND = { private: 'Privéboeking', company: 'Bedrijfsfactuur', credit: 'Creditnota' };
+    const rows = [['Datum', 'Document', 'Soort', 'Klant', 'Btw-nummer', 'Omschrijving', 'Excl. btw', 'Btw', 'Incl. btw', 'Btw %', 'Betaald via / status', 'Test'].join(';')];
+    for (const x of A.lines) rows.push([localDate(x.date), x.doc, KIND[x.kind], x.customer, x.vat_number || '', x.text, e(x.net_cents), e(x.vat_cents), e(x.gross_cents), (x.vat_rate_bp / 100).toString().replace('.', ','),
+      x.kind === 'company' ? (x.paid ? `betaald ${localDate(x.paid_at)}` : 'open') : (x.paid_via || ''), x.test ? 'ja' : ''].map(c).join(';'));
+    rows.push(['', '', '', '', '', 'Totaal', e(A.total.net_cents), e(A.total.vat_cents), e(A.total.gross_cents), '', '', ''].join(';'));
+    res.set('Content-Disposition', `attachment; filename="privora-verkoopdagboek-${A.period.from.slice(0, 7)}-${A.period.kind}.csv"`);
+    return res.type('text/csv; charset=utf-8').send('﻿' + rows.join('\r\n'));
+  }
+  res.json(A);
 });
 function vatQuarters() {
   const p = parts(Date.now());

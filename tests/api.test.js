@@ -579,8 +579,10 @@ test('income overview: individual + companies = total, VAT split per period', as
   }
   const cur = o.income.months[o.income.months.length - 1];
   assert.equal(cur.current, true);
-  assert.equal(cur.total.net_cents, o.month_revenue.net_cents);
-  assert.equal(cur.total.vat_cents, o.month_revenue.vat_cents);
+  // the overview shows the same figures as Finance (sales journal of the month)
+  const acc = (await admin('GET', `/api/admin/accounting?kind=month&date=${util.localDate(Date.now())}`)).body;
+  assert.equal(cur.total.net_cents, acc.total.net_cents);
+  assert.equal(cur.total.vat_cents, acc.vat_payable_cents);
   assert.ok(o.income.years[1].total.gross_cents >= cur.total.gross_cents);
 });
 
@@ -664,7 +666,7 @@ test('company payments: due the last day of the previous month, advance invoice,
   assert.equal(r.body.invoice.state, 'open');
 });
 
-test('earnings: fixed company hours count as revenue excl. VAT, spread over the month; private separate', async () => {
+test('earnings: a company package counts at its full price excl. VAT per month; private separate', async () => {
   const admin = client();
   await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
   const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages.find((x) => x.code === 'SILVER');
@@ -678,14 +680,17 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   const next = `${y}-${String(m).padStart(2, '0')}-01`;
   const v = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body;
   const { net } = util.vatSplit(pk.monthly_price_cents, 2100);
-  // each fixed company hour = package per year ÷ package hours per year; 4 h per week planned = the whole package (Silver 6 h: 4/6)
+  // a company with a package brings its package price excl. VAT every whole month, planned hours or not
   const mine = get(`SELECT COUNT(*) n FROM reservations WHERE corporate_account_id=? AND status='confirmed' AND start_at >= ? AND start_at < ?`, id, util.localToUtc(next, 0), util.localToUtc(util.addDays(v.to, 1), 0)).n;
   assert.ok(mine >= 16, 'about 4 h x 4-5 weeks');
-  const hour = (net * 12) / (52 * pk.hours_per_week);
+  assert.ok(v.totals.company.hours >= 16);
   const before = v.totals.company.net_cents;
   await admin('PATCH', `/api/admin/corporate/accounts/${id}`, { status: 'cancelled' });
   const after = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body.totals.company.net_cents;
-  assert.ok(Math.abs(before - after - mine * hour) <= mine, `the company's share was ${before - after}, expected ${mine} h x ${hour}`);
+  // cancelled: it still counts until the end of its paid period, the rest of that month drops out
+  const pe = util.localDate(get('SELECT current_period_end e FROM corporate_accounts WHERE id=?', id).e);
+  const days = v.days.length; const gone = v.days.filter((d) => d.date >= pe).length;
+  assert.ok(Math.abs(before - after - (net * gone) / days) <= 2, `the company's share was ${before - after}, expected ${(net * gone) / days} (package excl. VAT ${net})`);
   const ours = v.days.reduce((t, d) => t + d.company_net_cents, 0);
   assert.equal(ours, v.totals.company.net_cents);
   // a future month already counts everything that is booked or planned
@@ -725,4 +730,27 @@ test('earnings: a private booking counts on the session day, also before that da
   const c = await u('POST', `/api/participants/${pid}/cancel`, {});
   assert.equal(c.status, 200, JSON.stringify(c.body));
   assert.equal((await day()).net_cents, before.net_cents, 'full refund: drops out again');
+});
+
+test('accounting: sales journal, VAT grids, money, wallet and CSV for a period', async () => {
+  const admin = client();
+  await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
+  const today = util.localDate(Date.now());
+  for (const kind of ['month', 'quarter', 'year']) {
+    const r = await admin('GET', `/api/admin/accounting?kind=${kind}&date=${today}`);
+    assert.equal(r.status, 200);
+    const A = r.body;
+    assert.ok(A.period.from <= today && today < A.period.to);
+    const sum = A.lines.reduce((t, x) => t + x.net_cents, 0);
+    assert.equal(sum, A.total.net_cents, 'journal adds up');
+    assert.equal(A.by.private.net_cents + A.by.company.net_cents + A.by.credit.net_cents, A.total.net_cents);
+    assert.equal(A.vat_grid['01'] + A.vat_grid['02'] + A.vat_grid['03'] - A.vat_grid[49], A.total.net_cents, 'grids 01-03 minus 49 = sales excl. VAT');
+    assert.equal(A.vat_payable_cents, A.total.vat_cents, '54 - 64 = VAT of the journal');
+    const W = A.wallet;
+    assert.equal(W.closing_cents, W.opening_cents + W.topup_cents + W.booking_cents + W.refund_cents + W.adjustment_cents + W.cashout_cents);
+    if (kind === 'year') assert.ok(A.lines.some((x) => x.kind === 'company'), 'company invoices are in the journal');
+  }
+  const csv = await admin('GET', `/api/admin/accounting?kind=year&date=${today}&format=csv`);
+  assert.equal(csv.status, 200);
+  assert.match(String(csv.body), /Datum;Document;Soort;Klant/);
 });

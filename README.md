@@ -69,7 +69,7 @@ The overview opens with **Opbrengst · excl. btw** (Dag / Week / Maand, browse w
 Everything that is booked or planned counts at once, on the day of the session, also when that day is still to come.
 
 - **Privéboekingen**: bookings by customers, excl. VAT, on the session day, after refunds (a cancelled booking with a refund drops out again).
-- **Bedrijven**: every fixed company hour in the planning has one fixed value: package price excl. VAT per year ÷ package hours per year (monthly price × 12 ÷ (hours per week × 52); Bronze ≈ €36.92, Silver ≈ €35.08, Gold Experience ≈ €33.23), on its day, paid or not (payment status is under Betalingen bedrijven). A company that plans all its package hours adds exactly its package price over the year.
+- **Bedrijven**: a company that took a package counts at its full package price excl. VAT every month, from its start day as long as it is a customer (a cancelled company until the end of its last paid period); per day that is the monthly price ÷ the days of the month. Paid or not (payment status is under Betalingen bedrijven). Its fixed hours show as hours.
 - **Totaal**, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
 - **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), in a gold gauge. The marks on the gauge are the occupancy you need for each step: break-even % = break-even amount ÷ hourly price excl. VAT ÷ open hours. The status reads *Uit de kosten* once break-even is reached, otherwise how many hours are still missing.
@@ -89,6 +89,17 @@ All at €40 per hour excl. VAT before the package discount. In Bedrijven → Pa
 ## Opening hours
 
 PRIVORA is open 24/7 by default (every day 00:00–24:00; existing installs were switched once). Settings → Opening hours has a **24/7 open** button; a closing time of 00:00 means midnight. The calendar and day planner show every slot as start – end (10:00 – 11:00).
+
+## Finance (Financiën) · for the accountant
+
+Per month, quarter or year (browse with the arrows), on one basis: bookings on the day they are paid, company packages on the invoice date, refunds and open-session corrections as credit notes on the day of the refund.
+
+- **Omzet excl. btw**, **Btw te betalen**, **Ontvangen op je rekening** (Stripe, bank, manual) and **Klantentegoed** (prepaid wallet balance, owed to customers).
+- **Btw-aangifte** (indicative): grids 01/02/03 (base at 6/12/21%), 54 (VAT due), 49/64 (credit notes) and the amount to pay.
+- **Omzet per soort**, **Geld binnen en buiten**, the wallet movements (opening balance → closing balance) and open company invoices.
+- **Verkoopdagboek**: every sale and credit note, filterable, with a CSV export (semicolon separated, decimal comma: opens directly in Excel) — `GET /api/admin/accounting?kind=month|quarter|year&date=YYYY-MM-DD[&format=csv]`.
+
+The overview's **Binnengekomen & btw** panel (at the top) shows the same figures.
 
 ## Company payments (admin overview)
 

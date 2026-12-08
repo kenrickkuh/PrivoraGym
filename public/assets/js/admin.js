@@ -53,7 +53,7 @@ function goalsPanel(G) {
           ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
         </div></div>
     </div>
-    <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Elk vast bedrijfsuur is pakketprijs per jaar ÷ pakketuren per jaar waard. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
+    <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Een bedrijf telt elke maand voor zijn volle pakketprijs. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
   </div>`;
 }
 let goalKind = 'week';
@@ -168,7 +168,7 @@ function drawEarnings(v) {
       <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${v.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="eg-tiles">
       <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privéboekingen</div><div class="display">${eur(P.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours)} u geboekt · btw ${eur(P.vat_cents)}</div></div>
-      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}</div></div>
+      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${C.companies || 0} ${C.companies === 1 ? 'pakket' : 'pakketten'} · ${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}</div></div>
       <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours + C.hours)} u geboekt en ingepland · btw apart: ${eur(T.vat_cents)}</div></div>
     </div>
     <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
@@ -177,7 +177,7 @@ function drawEarnings(v) {
     ${occGauge(v)}
     ${egChart(v)}
     <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
-    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een vast bedrijfsuur is pakketprijs excl. btw × 12 ÷ (pakketuren per week × 52) waard (Gold Experience ± € 33, Silver ± € 35, Bronze ± € 37), betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
+    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een bedrijf met een pakket telt elke maand voor zijn volle pakketprijs excl. btw (per dag: pakketprijs ÷ dagen van de maand), betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
   const load2 = async (kind, date) => { try { drawEarnings(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
   el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, v.kind === 'day' && b.dataset.ek !== 'day' ? v.from : (v.current ? todayStr() : v.from)));
   el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));
@@ -195,20 +195,20 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   const el = $('#income'); if (!el) return;
   const list = I[kind]; const x = list[i];
   const row = (name, sub, v, cls = '') => `<tr class="${cls}"><td>${name}${sub ? `<div class="muted tiny">${sub}</div>` : ''}</td><td class="r num">${eur(v.gross_cents)}</td><td class="r num">${eur(v.vat_cents)}</td><td class="r num gold">${eur(v.net_cents)}</td></tr>`;
-  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Btw-overzicht · op basis van betalingen</span>
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Binnengekomen &amp; btw</span>
       <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${INC_KINDS.map(([k, l]) => `<button data-ik="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <button class="icon-btn" data-step="-1" ${i ? '' : 'disabled'} aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:150px;text-align:center"><span>${incLabel(kind, x)}</span>${x.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-step="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="grid grid-3" style="gap:12px;margin:6px 0 16px">
-      <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">alles wat klanten en bedrijven betaalden</div></div>
-      <div class="inc-tile vat"><div class="muted tiny eyebrow">Btw · af te dragen</div><div class="display">${eur(x.total.vat_cents, { round: true })}</div><div class="muted tiny">zet dit apart voor de btw-aangifte</div></div>
-      <div class="inc-tile net"><div class="muted tiny eyebrow">Jouw inkomsten (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">wat van jou is, vóór kosten</div></div>
+      <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">klanten betaald + bedrijven gefactureerd</div></div>
+      <div class="inc-tile vat"><div class="muted tiny eyebrow">Naar de btw</div><div class="display">${eur(x.total.vat_cents, { round: true })}</div><div class="muted tiny">zet dit apart voor de btw-aangifte</div></div>
+      <div class="inc-tile net"><div class="muted tiny eyebrow">Voor jou (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">telt voor je doelen, vóór kosten</div></div>
     </div>
     <div class="table-wrap inc-table" style="border:0"><table class="table"><thead><tr><th></th><th class="r">Incl. btw</th><th class="r">Btw</th><th class="r">Excl. btw</th></tr></thead><tbody>
       ${row('Individueel', 'sessies en open sessies, na terugbetalingen', x.individual)}
-      ${row('Bedrijven', 'betaalde pakketfacturen', x.corporate)}
+      ${row('Bedrijven', `pakketfacturen van deze periode · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}`, x.corporate)}
       ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
     </tbody></table></div>
-    <p class="muted tiny" style="margin:10px 0 0">Geteld op de dag dat het geld binnenkomt: boekingen op boekingsdatum, bedrijven op de betaaldatum van de factuur. Wallet-opwaarderingen tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
+    <p class="muted tiny" style="margin:10px 0 0">Dezelfde cijfers als in Financiën: boekingen op de dag van betaling, bedrijfspakketten op de factuurdatum, terugbetalingen eraf. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
   el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
   el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
 }
@@ -304,10 +304,10 @@ async function overview() {
   if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
+    <div class="card" id="income" style="margin-bottom:16px"></div>
     <div class="card" id="earn" style="margin-bottom:16px"></div>
     ${goalsPanel(o.goals)}
     ${paymentsPanel(o.company_payments)}
-    <div class="card" id="income" style="margin-bottom:16px"></div>
     <div class="grid grid-4">
       ${stat("Today's bookings", o.todays_bookings.length, `${o.upcoming_count} upcoming in total`)}
       ${stat('Customers', o.customers, `+${o.new_customers_30d} in 30 days · ${o.corporate_clients} corporate clients`)}
@@ -315,7 +315,7 @@ async function overview() {
       ${stat('Open wallet balances', eur(o.wallet.outstanding_cents, { round: true }), `prepaid by customers · top-ups this month ${eur(o.wallet.topups_month.total)}`)}
     </div>
     <div class="grid" style="grid-template-columns:2fr 1fr;margin-top:16px">
-      <div class="card"><div class="card-head"><span class="panel-title">Betalingen ontvangen · laatste 14 dagen (incl. btw)</span><a href="#/finance" class="small gold">Finance</a></div><div class="chart" id="rev"></div></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Betalingen ontvangen · laatste 14 dagen (incl. btw)</span><a href="#/finance" class="small gold">Financiën</a></div><div class="chart" id="rev"></div></div>
       <div class="card"><div class="card-head"><span class="panel-title">Today</span><a href="#/calendar" class="small gold">Planner</a></div>
         ${o.todays_bookings.length ? `<div class="list">${o.todays_bookings.map((b) => `<a class="list-row" href="#/bookings/${b.id}"><div class="display" style="font-size:24px;width:64px">${fmt.time(b.start_at)}</div><div class="grow"><div class="small">${esc(b.host || '—')}</div><div class="muted tiny">${b.type === 'shared' ? `Open · ${b.participants}/${b.capacity}` : 'Private'}</div></div>${typeB(b.type)}</a>`).join('')}</div>` : '<div class="muted small">No bookings today.</div>'}</div>
     </div>
@@ -664,43 +664,80 @@ async function customerDetail({ id }) {
 }
 
 // ------------------------------------------------------------------ finance
+const FIN_KINDS = [['month', 'Maand'], ['quarter', 'Kwartaal'], ['year', 'Jaar']];
 async function finance(_, q) {
-  const period = q.period || 'day';
-  header('Finance', `<a class="btn btn-ghost btn-sm" href="/api/admin/transactions?format=csv">${icon('download', 16)} Export CSV</a>`);
+  const kind = FIN_KINDS.some(([k]) => k === q.kind) ? q.kind : 'month';
+  const date = q.date || todayStr();
+  const csv = `/api/admin/accounting?kind=${kind}&date=${date}&format=csv`;
+  header('Financiën', `<a class="btn btn-ghost btn-sm" href="${csv}">${icon('download', 16)} Verkoopdagboek (CSV)</a>`);
   load();
-  const [f, tx] = await Promise.all([api('GET', `/api/admin/finance?period=${period}`), api('GET', '/api/admin/transactions')]);
-  const T = f.totals;
-  const block = (title, t) => `<div class="card stat"><div class="label">${title}</div><div class="value">${eur(t.gross_cents, { round: true })}</div><div class="sub">${eur(t.net_cents)} excl. VAT · ${eur(t.vat_cents)} VAT</div></div>`;
-  view.innerHTML = `${f.test_mode_share ? `<div class="notice notice-test" style="margin-bottom:18px">${icon('info', 18)}<div>Figures include <b>${eur(f.test_mode_share)}</b> of test-mode and sample payments (no real money). They disappear from live reporting once sample data is removed and Stripe live keys are used.</div></div>` : ''}
-    <div class="grid grid-4">${block('Today', T.today)}${block('This week', T.week)}${block('This month', T.month)}${block('All time', T.all_time)}</div>
-    <div class="grid grid-4" style="margin-top:16px">${stat('Sessions (month)', eur(T.month.sessions_cents, { round: true }), 'open sessions counted once at full price')}${stat('Corporate (month)', eur(T.month.corporate_cents, { round: true }), `${f.open_invoices.n} open invoices · ${eur(f.open_invoices.total)}`)}${stat('Refunds (month)', eur(T.month.refunds_cents, { round: true }))}${stat('VAT collected (month)', eur(T.month.vat_cents, { round: true }))}</div>
-    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Wallet</span><span class="muted small">Top-ups are prepaid balance, not revenue — revenue and VAT are recorded when the balance is spent on a booking.</span></div>
-      <div class="grid grid-4">
-        <div><div class="muted tiny">Open balances (owed to customers)</div><div class="display" style="font-size:30px">${eur(f.wallet.outstanding_cents)}</div><div class="muted tiny">${f.wallet.customers_with_balance} customers</div></div>
-        <div><div class="muted tiny">Top-ups this month</div><div class="display" style="font-size:30px">${eur(f.wallet.topups_month.total)}</div><div class="muted tiny">${f.wallet.topups_month.n} card payments · all time ${eur(f.wallet.topups_all.total)}</div></div>
-        <div><div class="muted tiny">Cancellation refunds to wallets (month)</div><div class="display" style="font-size:30px">${eur(f.wallet.refunds_to_wallet_month_cents)}</div><div class="muted tiny">no card refunds needed · all time ${eur(f.wallet.refunds_to_wallet_all_cents)}</div></div>
-        <div><div class="muted tiny">Paid back to cards</div><div class="display" style="font-size:30px">${eur(f.wallet.card_cashouts_cents)}</div><div class="muted tiny">manual exceptions</div></div>
-      </div></div>
-    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Revenue incl. VAT</span><div class="row" style="gap:6px">${['day', 'week', 'month'].map((p) => `<a class="chip ${p === period ? 'active' : ''}" href="#/finance?period=${p}" style="display:inline-flex;align-items:center">${p === 'day' ? 'Daily' : p === 'week' ? 'Weekly' : 'Monthly'}</a>`).join('')}</div></div><div class="chart" id="ch"></div>
-      <details style="margin-top:14px"><summary class="small gold" style="cursor:pointer">Table view</summary><div class="table-wrap" style="margin-top:10px"><table class="table"><thead><tr><th>Period</th><th class="r">Gross</th><th class="r">Excl. VAT</th><th class="r">VAT</th><th class="r">Individual</th><th class="r">Corporate</th><th class="r">Refunds</th></tr></thead><tbody>
-      ${f.series.slice().reverse().map((s) => `<tr><td>${esc(s.label)}</td><td class="r num">${eur(s.gross_cents)}</td><td class="r num">${eur(s.net_cents)}</td><td class="r num">${eur(s.vat_cents)}</td><td class="r num">${eur(s.individual_cents)}</td><td class="r num">${eur(s.corporate_cents)}</td><td class="r num">${eur(s.refunds_cents)}</td></tr>`).join('')}</tbody></table></div></details></div>
-    <div class="grid" style="grid-template-columns:minmax(0,1fr);margin-top:16px;align-items:start">
-      <div class="card"><div class="card-head"><span class="panel-title">VAT per quarter</span></div><div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Quarter</th><th class="r">Excl. VAT</th><th class="r">VAT</th><th class="r">Incl. VAT</th></tr></thead><tbody>
-        ${f.vat_quarters.map((v) => `<tr><td>${esc(v.label)}</td><td class="r num">${eur(v.net_cents)}</td><td class="r num gold">${eur(v.vat_cents)}</td><td class="r num">${eur(v.gross_cents)}</td></tr>`).join('')}</tbody></table></div>
-        <p class="muted tiny" style="margin:10px 0 0">Based on bookings and paid corporate invoices, after cancellation refunds. Have your accountant check your VAT return.</p></div>
-      <div class="card"><div class="card-head"><span class="panel-title">Revenue per session</span><span class="muted small">An open session counts once at its full price, however many people join.</span></div>
-        <div class="table-wrap" style="border:0;max-height:520px;overflow:auto"><table class="table"><thead><tr><th>Booked</th><th>Session</th><th>Type</th><th class="r">People</th><th class="r">Revenue</th><th class="r">VAT</th><th class="r">Refunded</th></tr></thead><tbody>
-        ${f.sessions.map((x) => `<tr class="clickable" data-href="#/bookings/${x.id}"><td class="muted">${fmt.date(x.booked_at)}</td><td>${fmt.dayShort(x.start_at)} ${fmt.time(x.start_at)} <span class="muted tiny">${esc(x.reference)}</span>${x.is_sample ? ' <span class="badge">sample</span>' : ''}</td><td>${typeB(x.type)}${x.status === 'cancelled' ? ` ${statusB('cancelled')}` : ''}</td><td class="r num">${x.participants}</td><td class="r num">${x.corporate_minutes && !x.revenue_cents ? '<span class="muted">company hours</span>' : eur(x.revenue_cents)}</td><td class="r num muted">${eur(x.vat_cents)}</td><td class="r num">${x.refunded_cents ? eur(x.refunded_cents) : '—'}</td></tr>`).join('') || '<tr><td class="muted">No sessions yet.</td></tr>'}</tbody></table></div></div>
+  const [A, tx] = await Promise.all([api('GET', `/api/admin/accounting?kind=${kind}&date=${date}`), api('GET', '/api/admin/transactions')]);
+  const P = A.period;
+  const label = kind === 'month' ? (() => { const n = MONTHS_NL[Number(P.from.slice(5, 7)) - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${P.from.slice(0, 4)}`; })() : P.label;
+  const isNow = P.from <= todayStr() && todayStr() < P.to;
+  const tile = (t, v, sub, cls = '') => `<div class="fin-tile ${cls}"><div class="muted tiny eyebrow">${t}</div><div class="display">${v}</div><div class="muted tiny">${sub}</div></div>`;
+  const kv = (k, v, cls = '', hint = '') => `<div class="fin-kv ${cls}"><span>${k}${hint ? `<em>${hint}</em>` : ''}</span><b class="num">${v}</b></div>`;
+  const W = A.wallet; const M = A.money; const G = A.vat_grid; const B = A.by;
+  const failed = tx.refunds.filter((r) => r.status === 'failed');
+  const KIND = { private: ['Privé', 'fin-k-priv'], company: ['Bedrijf', 'fin-k-comp'], credit: ['Credit', 'fin-k-cred'] };
+  view.innerHTML = `
+    <div class="row wrap between" style="gap:12px;margin-bottom:18px">
+      <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${FIN_KINDS.map(([k, l]) => `<a class="${k === kind ? 'on' : ''}" href="#/finance?kind=${k}&date=${date}" style="display:inline-flex;align-items:center">${l}</a>`).join('')}</div>
+        <a class="icon-btn" href="#/finance?kind=${kind}&date=${P.prev}" aria-label="Vorige">${icon('back', 14)}</a><span class="fin-period">${label}${isNow ? ' <span class="muted">(loopt)</span>' : ''}</span><a class="icon-btn" href="#/finance?kind=${kind}&date=${P.next}" aria-label="Volgende">${icon('arrow', 14)}</a></div>
+      <span class="muted small">Alles op factuur- of betaaldatum, zoals je boekhouder het nodig heeft</span></div>
+    ${A.has_test ? `<div class="notice notice-test" style="margin-bottom:16px">${icon('info', 18)}<div class="small">In deze periode zitten test- of voorbeeldbetalingen (geen echt geld). Ze staan gemarkeerd met <b>test</b> en verdwijnen zodra de voorbeelddata weg is en Stripe live staat.</div></div>` : ''}
+    ${failed.length ? `<div class="notice" style="margin-bottom:16px">${icon('info', 18)}<div class="grow small"><b>${failed.length} terugbetaling(en) mislukt.</b> ${failed.map((r) => `${esc(r.payment_reference)} · ${eur(r.amount_cents)} <button class="btn btn-text small" data-retry="${r.id}">Opnieuw proberen</button>`).join(' · ')}</div></div>` : ''}
+    <div class="fin-tiles">
+      ${tile('Omzet excl. btw', eur(A.total.net_cents), `privé ${eur(B.private.net_cents)} · bedrijven ${eur(B.company.net_cents)}${B.credit.n ? ` · credit ${eur(B.credit.net_cents)}` : ''}`, 'gold')}
+      ${tile('Btw te betalen', eur(A.vat_payable_cents), 'rooster 54 min rooster 64', 'vat')}
+      ${tile('Ontvangen op je rekening', eur(M.net_cents), `kaart ${eur(M.card_in_cents)} · bank ${eur(M.bank_in_cents)}${M.other_in_cents ? ` · manueel ${eur(M.other_in_cents)}` : ''}${M.card_out_cents ? ` · terug ${eur(-M.card_out_cents)}` : ''}`)}
+      ${tile('Klantentegoed', eur(W.closing_cents), `vooruitbetaald door klanten, nog niet besteed (op ${fmt.date(dateNoon(addDays(P.to, -1)))})`)}
     </div>
-    <details class="card" style="margin-top:16px"><summary class="panel-title" style="cursor:pointer">All payments (detail)</summary><div class="table-wrap" style="border:0;margin-top:12px"><table class="table"><thead><tr><th>Reference</th><th>Date</th><th>Customer</th><th>Description</th><th>Status</th><th class="r">Gross</th><th class="r">Excl. VAT</th><th class="r">VAT</th></tr></thead><tbody>
-      ${tx.payments.slice(0, 200).map((p) => `<tr><td>${esc(p.reference)} ${p.mode === 'test' ? '<span class="badge badge-test">test</span>' : ''}${p.is_sample ? ' <span class="badge">sample</span>' : ''}</td><td class="muted">${fmt.dateTime(p.paid_at || p.created_at)}</td><td>${esc(`${p.first_name || ''} ${p.last_name || ''}`)}</td><td class="muted small">${p.kind === 'wallet_topup' ? 'Wallet top-up' : esc(p.description || '')}${p.provider === 'wallet' ? ' · <span class="gold">wallet</span>' : ''}</td><td>${statusB(p.status === 'partially_refunded' && p.provider === 'wallet' ? 'succeeded' : p.status)}</td><td class="r num">${eur(p.amount_cents)}</td><td class="r num">${p.kind === 'wallet_topup' ? '<span class="muted">prepaid</span>' : eur(p.net_cents)}</td><td class="r num">${p.kind === 'wallet_topup' ? '—' : eur(p.vat_cents)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="muted tiny">In open sessions each person's payment is adjusted automatically when someone joins; the session total stays the same.</p></details>
-    <div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Refunds (cancellations)</span></div>${tx.refunds.length ? `<div class="table-wrap" style="border:0"><table class="table"><thead><tr><th>Payment</th><th>Customer</th><th>Reason</th><th>Date</th><th>Status</th><th class="r">Amount</th><th></th></tr></thead><tbody>
-      ${tx.refunds.map((r) => `<tr><td>${esc(r.payment_reference)}</td><td>${esc(r.first_name || '')}</td><td>${esc(r.reason.replace('_', ' '))}${r.provider_refund_id === 'wallet' ? ' · <span class="gold">to wallet</span>' : ''}</td><td class="muted">${fmt.dateTime(r.created_at)}</td><td>${statusB(r.status)}${r.error ? `<div class="tiny" style="color:var(--err)">${esc(r.error)}</div>` : ''}</td><td class="r num">${eur(r.amount_cents)}</td><td>${r.status === 'failed' ? `<button class="btn btn-text small" data-retry="${r.id}">Retry</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="muted small">No refunds.</div>'}</div>`;
-  const lab = (s) => (period === 'month' ? new Intl.DateTimeFormat('en-GB', { month: 'short' }).format(dateNoon(s.label + '-15')) : fmt.dom(dateNoon(s.label)));
-  barChart($('#ch'), f.series.map((s) => ({ label: lab(s), tipLabel: period === 'week' ? `Week of ${fmt.date(dateNoon(s.label))}` : period === 'month' ? s.label : fmt.day(dateNoon(s.label)), value: s.gross_cents, extra: `excl. VAT ${eur(s.net_cents)} · refunds ${eur(s.refunds_cents)}` })), { height: 260 });
+    <div class="fin-grid">
+      <div class="card"><div class="card-head"><span class="panel-title">Btw-aangifte</span><span class="muted tiny">indicatief</span></div>
+        ${G['01'] ? kv('Rooster 01', eur(G['01']), '', 'maatstaf 6%') : ''}${G['02'] ? kv('Rooster 02', eur(G['02']), '', 'maatstaf 12%') : ''}
+        ${kv('Rooster 03', eur(G['03']), '', 'maatstaf 21% · omzet excl. btw')}
+        ${kv('Rooster 54', eur(G[54]), '', 'btw op die omzet')}
+        ${kv('Rooster 49', eur(G[49]), '', "creditnota's · maatstaf")}
+        ${kv('Rooster 64', eur(G[64]), '', "btw op creditnota's")}
+        ${kv('Te betalen', eur(A.vat_payable_cents), 'total gold', '54 − 64')}
+        <p class="muted tiny" style="margin:12px 0 0">Privéboekingen tellen op de dag van betaling, bedrijfspakketten op de factuurdatum, terugbetalingen als creditnota op de dag van terugbetaling. Laat de aangifte nakijken door je boekhouder.</p></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Omzet per soort</span></div>
+        <div class="table-wrap" style="border:0"><table class="table fin-table"><thead><tr><th>Soort</th><th class="r">Aantal</th><th class="r">Excl. btw</th><th class="r">Btw</th><th class="r">Incl. btw</th></tr></thead><tbody>
+          ${[['Privéboekingen', B.private], ['Bedrijfsfacturen', B.company], ["Creditnota's", B.credit]].map(([n, v]) => `<tr><td>${n}</td><td class="r num">${v.n}</td><td class="r num">${eur(v.net_cents)}</td><td class="r num">${eur(v.vat_cents)}</td><td class="r num">${eur(v.gross_cents)}</td></tr>`).join('')}
+          <tr class="fin-sum"><td>Totaal</td><td class="r num">${A.total.n}</td><td class="r num gold">${eur(A.total.net_cents)}</td><td class="r num">${eur(A.total.vat_cents)}</td><td class="r num">${eur(A.total.gross_cents)}</td></tr></tbody></table></div></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Geld binnen en buiten</span></div>
+        ${kv('Kaart en Bancontact (Stripe)', eur(M.card_in_cents), '', `${M.card_in_n} betalingen, ook opwaarderingen van tegoed`)}
+        ${kv('Bedrijfsfacturen betaald (bank)', eur(M.bank_in_cents), '', `${M.bank_in_n} facturen`)}
+        ${M.other_in_n ? kv('Manueel geregistreerd', eur(M.other_in_cents), '', `${M.other_in_n} betalingen buiten Stripe (contant, overschrijving)`) : ''}
+        ${kv('Terugbetaald naar kaart', eur(-M.card_out_cents), '', `${M.card_out_n} terugbetalingen`)}
+        ${kv('Netto ontvangen', eur(M.net_cents), 'total')}
+        <p class="muted tiny" style="margin:12px 0 0">Wat er echt op je rekening kwam (incl. btw). Vergelijk dit met je Stripe-uitbetalingen en je bankafschriften.</p></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Klantentegoed</span></div>
+        ${kv('Beginsaldo', eur(W.opening_cents))}
+        ${kv('+ Opwaarderingen', eur(W.topup_cents))}
+        ${kv('− Besteed aan boekingen', eur(W.booking_cents))}
+        ${kv('+ Terugbetaald naar tegoed', eur(W.refund_cents))}
+        ${W.adjustment_cents ? kv('± Correcties', eur(W.adjustment_cents)) : ''}${W.cashout_cents ? kv('− Uitbetaald naar kaart', eur(W.cashout_cents)) : ''}
+        ${kv('Eindsaldo', eur(W.closing_cents), 'total')}
+        <p class="muted tiny" style="margin:12px 0 0">Een opwaardering is een vooruitbetaling: het is pas omzet als de klant er een sessie mee boekt. Het eindsaldo is geld dat je klanten nog tegoed hebben.</p></div>
+    </div>
+    ${A.open_invoices.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="panel-title">Openstaande bedrijfsfacturen</span><span class="muted small">${eur(A.open_invoices.reduce((t, i) => t + i.amount_cents, 0))} nog te ontvangen</span></div>
+      <div class="list">${A.open_invoices.map((i) => `<a class="list-row" href="#/corporate/${i.corporate_account_id}"><div class="grow"><div>${esc(i.company)} <span class="muted tiny">${esc(i.number)}</span></div><div class="muted tiny">uiterlijk ${fmt.date(i.due_at)}</div></div><b class="num" style="font-weight:500">${eur(i.amount_cents)}</b>${payBadge(i)}</a>`).join('')}</div></div>` : ''}
+    <div class="card" style="margin-top:16px"><div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Verkoopdagboek</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap">${[['all', 'Alles'], ['private', 'Privé'], ['company', 'Bedrijven'], ['credit', "Creditnota's"]].map(([k, l], n) => `<button class="chip ${n ? '' : 'active'}" data-fk="${k}">${l}</button>`).join('')}<a class="btn btn-ghost btn-sm" href="${csv}">${icon('download', 14)} CSV</a></div></div>
+      ${A.lines.length ? `<div class="table-wrap" style="border:0;max-height:560px;overflow:auto"><table class="table fin-table" id="journal"><thead><tr><th>Datum</th><th>Document</th><th>Klant</th><th>Omschrijving</th><th class="r">Excl. btw</th><th class="r">Btw</th><th class="r">Incl. btw</th></tr></thead><tbody>
+        ${A.lines.slice().reverse().map((x) => `<tr data-k="${x.kind}"><td class="muted nowrap">${fmt.date(x.date)}</td><td class="nowrap"><span class="fin-k ${KIND[x.kind][1]}">${KIND[x.kind][0]}</span> ${esc(x.doc)}${x.test ? ' <span class="badge badge-test">test</span>' : ''}</td><td>${esc(x.customer)}${x.vat_number ? `<div class="muted tiny">${esc(x.vat_number)}</div>` : ''}</td><td class="muted small">${esc(x.text)}${x.kind === 'company' ? ` · ${x.paid ? `<span class="gold">betaald ${fmt.date(x.paid_at)}</span>` : 'nog open'}` : x.paid_via ? ` · via ${x.paid_via}` : ''}</td><td class="r num">${eur(x.net_cents)}</td><td class="r num">${eur(x.vat_cents)}</td><td class="r num">${eur(x.gross_cents)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty">Geen verkopen in deze periode.</div>'}</div>
+    <div class="card fin-export" style="margin-top:16px"><div class="card-head"><span class="panel-title">Voor je boekhouder</span></div>
+      <div class="fin-exp-row"><div><b style="font-weight:500">Verkoopdagboek ${esc(label)}</b><div class="muted tiny">elke verkoop en creditnota met excl. btw, btw en incl. btw · opent in Excel</div></div><a class="btn btn-ghost btn-sm" href="${csv}">${icon('download', 14)} Download</a></div>
+      <div class="fin-exp-row"><div><b style="font-weight:500">Alle betalingen</b><div class="muted tiny">elke kaartbetaling, opwaardering en betaling met tegoed, met Stripe-referentie</div></div><a class="btn btn-ghost btn-sm" href="/api/admin/transactions?format=csv">${icon('download', 14)} Download</a></div>
+    </div>`;
+  view.querySelectorAll('[data-fk]').forEach((b) => b.onclick = () => {
+    view.querySelectorAll('[data-fk]').forEach((x) => x.classList.toggle('active', x === b));
+    view.querySelectorAll('#journal tbody tr').forEach((tr) => { tr.style.display = b.dataset.fk === 'all' || tr.dataset.k === b.dataset.fk ? '' : 'none'; });
+  });
   view.querySelectorAll('[data-retry]').forEach((b) => b.onclick = () => busy(b, async () => { await api('POST', `/api/admin/refunds/${b.dataset.retry}/retry`, {}); finance(_, q); }));
-  view.querySelectorAll('[data-href]').forEach((tr) => tr.onclick = () => { location.hash = tr.dataset.href; });
 }
 
 // ------------------------------------------------------------------ discounts
