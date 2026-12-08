@@ -43,7 +43,7 @@ function chrome({ title = '', back = null, tabs = true, right = '' } = {}) {
     <div class="row">${back ? `<a class="icon-btn" href="#${back}" aria-label="Back">${icon('back', 18)}</a>` : `<a href="/" class="brand-logo" aria-label="PRIVORA"><img src="/assets/img/logo-mark.webp" class="mark" style="height:26px" alt=""><img src="/assets/img/logo-word.webp" class="word" style="height:11px" alt="PRIVORA"></a>`}</div>
     ${title ? `<div class="title">${esc(title)}</div>` : ''}
     <div class="row">${right || (state.me ? `<a href="#/profile" class="avatar" style="width:36px;height:36px;font-size:12px">${avatarInner(state.me)}</a>` : `<a href="#/login" class="btn btn-text small">Log in</a>`)}</div>`;
-  view.classList.remove('auth-view');
+  view.classList.remove('auth-view', 'wide');
   window.scrollTo(0, 0);
 }
 addEventListener('scroll', () => topbar.classList.toggle('line', scrollY > 6), { passive: true });
@@ -288,16 +288,17 @@ function bindJoinButtons(root) {
 }
 
 // ------------------------------------------------------------------ BOOK
-const bookState = { date: null, mode: 'calendar', range: null };
+const bookState = { date: null, mode: 'week', range: null };
+const BOOK_MODES = [['week', 'Week'], ['calendar', 'Day'], ['open', 'Open sessions']];
 const bookPage = requireLogin(async (_, q) => {
   chrome({ title: 'Book a session' });
-  bookState.mode = q.mode === 'open' ? 'open' : 'calendar';
+  bookState.mode = BOOK_MODES.some(([k]) => k === q.mode) ? q.mode : (q.date || q.slot ? 'calendar' : 'week');
   bookState.date = q.date || bookState.date || todayStr();
   const days = Math.min(state.cfg?.horizon_days || 30, 45);
   view.innerHTML = `
-    <div class="row" style="gap:8px;margin:12px 0 18px"><button class="chip ${bookState.mode === 'calendar' ? 'active' : ''}" data-mode="calendar">Calendar</button><button class="chip ${bookState.mode === 'open' ? 'active' : ''}" data-mode="open">Open sessions</button><span class="grow"></span>${testBadge()}</div>
+    <div class="row" style="gap:8px;margin:12px 0 18px">${BOOK_MODES.map(([k, l]) => `<button class="chip ${bookState.mode === k ? 'active' : ''}" data-mode="${k}" style="white-space:nowrap">${l}</button>`).join('')}<span class="grow"></span><span class="hide-sm">${testBadge()}</span></div>
     <div id="bookBody"></div>`;
-  view.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => go(`/book${b.dataset.mode === 'open' ? '?mode=open' : ''}`));
+  view.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => go(`/book?mode=${b.dataset.mode}`));
   if (!state.me.email_verified) {
     $('#bookBody').innerHTML = `<div class="notice notice-gold">${icon('mail', 18)}<div>Please confirm your email address before booking. <button class="btn btn-text small" id="rs">Resend link</button></div></div>${devOutboxNote('')}`;
     $('#rs').onclick = (e) => busy(e.target, async () => { await api('POST', '/api/auth/resend-verification'); toast('Link sent'); });
@@ -305,6 +306,7 @@ const bookPage = requireLogin(async (_, q) => {
   }
   if (q.join) { history.replaceState(null, '', '#/book?mode=open'); bookState.mode = 'open'; await renderOpenList(); return openJoinSheet(Number(q.join)); }
   if (bookState.mode === 'open') return renderOpenList();
+  if (bookState.mode === 'week') return renderWeek(q.week || bookState.week || todayStr());
   const range = await api('GET', `/api/availability/range?from=${todayStr()}&days=${days}`);
   bookState.range = range.days;
   const body = $('#bookBody');
@@ -364,6 +366,60 @@ function onSlot(s) {
   if (s.status === 'available') openCreateSheet(s);
   else if (s.status === 'joinable') openJoinSheet(s.reservation_id);
   else if (s.status === 'mine') go(`/booking/${s.reservation_id}`);
+}
+// ---- week calendar: every hour of the week, private or open, with the open sessions beside it
+const mondayOf = (d) => { const wd = (new Date(dateNoon(d)).getUTCDay() + 6) % 7; return addDays(d, -wd); };
+const WEEK_STATE = { available: 'free', joinable: 'open', mine: 'mine', full: 'full', booked: 'taken', unavailable: 'taken', past: 'past' };
+async function renderWeek(date) {
+  view.classList.add('wide');
+  const ws = mondayOf(date); bookState.week = ws;
+  const body = $('#bookBody');
+  body.innerHTML = '<div class="skeleton" style="height:420px"></div>';
+  const [w, open] = await Promise.all([api('GET', `/api/availability/week?date=${ws}`), api('GET', '/api/open-sessions')]);
+  const today = todayStr(); const lastDay = addDays(today, (state.cfg?.horizon_days || 30) - 1);
+  const times = [...new Set(w.days.flatMap((d) => (d.slots || []).map((s) => s.time)))].sort();
+  const end = (t) => { const m = (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + (state.cfg?.duration_minutes || 60)) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  const cell = (d, t) => {
+    const s = (d.slots || []).find((x) => x.time === t);
+    if (d.closed || !s) return '<div class="wk-c wk-closed"></div>';
+    const k = WEEK_STATE[s.status] || 'taken';
+    const label = k === 'free' ? `<span class="wk-p">${eur(s.price_cents, { round: true })}</span>`
+      : k === 'open' ? `<span>Open ${s.participants}/${s.capacity}</span><span class="wk-p">${eur(s.join_price_cents, { round: true })}</span>`
+      : k === 'mine' ? '<span>You</span>' : k === 'full' ? '<span>Full</span>' : '';
+    const can = ['free', 'open', 'mine'].includes(k);
+    return `<button class="wk-c wk-${k}" ${can ? `data-start="${s.start_at}" data-date="${d.date}"` : 'disabled'} title="${esc(fmt.day(dateNoon(d.date)))} · ${t} – ${end(t)}">${label}</button>`;
+  };
+  const openByDay = {}; for (const o of open.sessions) (openByDay[o.date] ||= []).push(o);
+  const weekOpen = open.sessions.filter((o) => o.date >= ws && o.date <= addDays(ws, 6));
+  const lab = `${fmt.dom(dateNoon(ws))} – ${fmt.dom(dateNoon(addDays(ws, 6)))} ${fmt.month(dateNoon(addDays(ws, 6)))}`;
+  body.innerHTML = `<div class="wk-layout">
+    <div class="wk-main">
+      <div class="wk-nav"><button class="icon-btn" id="wPrev" ${ws <= mondayOf(today) ? 'disabled' : ''} aria-label="Previous week">${icon('back', 16)}</button><div class="wk-title">${esc(lab)}</div><button class="icon-btn" id="wNext" ${addDays(ws, 7) > lastDay ? 'disabled' : ''} aria-label="Next week">${icon('chevron', 16)}</button></div>
+      <div class="wk-legend"><span><i class="wk-c wk-free"></i>Private · free</span><span><i class="wk-c wk-open"></i>Open session · join</span><span><i class="wk-c wk-mine"></i>Your booking</span><span><i class="wk-c wk-taken"></i>Taken</span></div>
+      <div class="wk-scroll" id="wkScroll"><div class="wk-grid">
+        <div class="wk-h wk-corner"></div>${w.days.map((d) => `<div class="wk-h ${d.date === today ? 'today' : ''}"><span>${esc(fmt.weekday(dateNoon(d.date)))}</span><b>${fmt.dom(dateNoon(d.date))}</b>${openByDay[d.date] ? `<em title="Open sessions">${openByDay[d.date].length} open</em>` : '<em></em>'}</div>`).join('')}
+        ${times.map((t) => `<div class="wk-t" data-t="${t}">${t}<small>${end(t)}</small></div>${w.days.map((d) => cell(d, t)).join('')}`).join('')}
+      </div></div>
+    </div>
+    <aside class="wk-side">
+      <div class="wk-side-head"><span class="eyebrow">Open sessions</span><a class="small gold" href="#/book?mode=open">All</a></div>
+      <p class="muted tiny" style="margin:0 0 12px">Join an open session and split the cost: the more people, the lower your price.</p>
+      ${weekOpen.length ? `<div class="stack" style="--gap:8px">${weekOpen.map((o) => `<button class="wk-open-card" data-join="${o.reservation_id}" ${o.mine ? 'disabled' : ''}>
+          <div><div class="small" style="text-transform:capitalize">${esc(fmt.dayShort(dateNoon(o.date)))}</div><div class="display" style="font-size:22px">${o.time}</div></div>
+          <div class="grow"><div class="tiny muted">${o.participants}/${o.capacity} joined ${capacityDots(o.participants, o.capacity)}</div><div class="tiny muted">${o.spaces_left} space${o.spaces_left > 1 ? 's' : ''} left</div></div>
+          ${o.mine ? `<span class="wk-join"><span>Joined</span><br><b>${icon('check', 14)}</b></span>` : `<span class="wk-join">Join<br><b>${eur(o.join_price_cents)}</b></span>`}</button>`).join('')}</div>`
+        : `<div class="empty" style="padding:18px 0">${icon('users', 20)}<div class="small" style="margin-top:8px">No open sessions this week yet.</div><div class="tiny muted">Pick a free hour and choose “open” to start one.</div></div>`}
+    </aside></div>`;
+  $('#wPrev').onclick = () => go(`/book?mode=week&week=${addDays(ws, -7)}`);
+  $('#wNext').onclick = () => go(`/book?mode=week&week=${addDays(ws, 7)}`);
+  body.querySelectorAll('.wk-c[data-start]').forEach((el) => el.onclick = () => {
+    const d = w.days.find((x) => x.date === el.dataset.date); bookState.date = d.date; bookState.slots = d.slots;
+    onSlot(d.slots.find((s) => String(s.start_at) === el.dataset.start));
+  });
+  bindJoinButtons(body);
+  // scroll to the current hour (this week) or the morning
+  const sc = $('#wkScroll'); const now = new Date(); const h = ws === mondayOf(today) ? Math.max(0, now.getHours() - 1) : 7;
+  const row = sc.querySelector(`.wk-t[data-t="${String(h).padStart(2, '0')}:00"]`); if (row) sc.scrollTop = row.offsetTop - sc.querySelector('.wk-h').offsetHeight - 4;
 }
 async function renderOpenList() {
   const body = $('#bookBody');

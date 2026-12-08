@@ -13,7 +13,7 @@ const C = require('../lib/corporate');
 const AC = require('../lib/access');
 const W = require('../lib/wallet');
 const { getSetting, slotPriceCents } = require('../lib/settings');
-const { fail, localDate, addDays, isDateStr, sha256 } = require('../lib/util');
+const { fail, localDate, addDays, isDateStr, sha256, weekStart } = require('../lib/util');
 const { notifyLater } = require('../lib/notify');
 
 const r = express.Router();
@@ -23,6 +23,12 @@ const clean = (s, max = 100) => String(s ?? '').trim().slice(0, max);
 // ---------------------------------------------------------------- availability (public read)
 r.get('/availability', (req, res) => {
   res.json(B.getAvailability(String(req.query.date || localDate(Date.now())), req.user?.id));
+});
+/** A whole week of slots (Monday to Sunday) for the week calendar. */
+r.get('/availability/week', (req, res) => {
+  const d = isDateStr(req.query.date) ? req.query.date : localDate(Date.now());
+  const ws = weekStart(d);
+  res.json({ week_start: ws, days: Array.from({ length: 7 }, (_, i) => ({ date: addDays(ws, i), ...B.getAvailability(addDays(ws, i), req.user?.id) })) });
 });
 /** Per-day summary for the calendar (free / joinable counts). */
 r.get('/availability/range', (req, res) => {
