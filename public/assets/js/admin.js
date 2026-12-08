@@ -53,7 +53,7 @@ function goalsPanel(G) {
           ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
         </div></div>
     </div>
-    <p class="muted tiny" style="margin:16px 0 0">Omzet excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in), na kortingen en terugbetalingen, open sessies één keer, plus betaalde bedrijfsfacturen — op de dag dat het geld binnenkomt. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
+    <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Elk vast bedrijfsuur is pakketprijs per jaar ÷ pakketuren per jaar waard. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
   </div>`;
 }
 let goalKind = 'week';
@@ -177,7 +177,7 @@ function drawEarnings(v) {
     ${occGauge(v)}
     ${egChart(v)}
     <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
-    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een vast bedrijfsuur is het pakket excl. btw gedeeld door de vaste uren van die maand, betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
+    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een vast bedrijfsuur is pakketprijs excl. btw × 12 ÷ (pakketuren per week × 52) waard (Gold Experience ± € 33, Silver ± € 35, Bronze ± € 37), betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
   const load2 = async (kind, date) => { try { drawEarnings(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
   el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, v.kind === 'day' && b.dataset.ek !== 'day' ? v.from : (v.current ? todayStr() : v.from)));
   el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));
@@ -305,23 +305,17 @@ async function overview() {
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
     <div class="card" id="earn" style="margin-bottom:16px"></div>
+    ${goalsPanel(o.goals)}
     ${paymentsPanel(o.company_payments)}
     <div class="card" id="income" style="margin-bottom:16px"></div>
-    ${goalsPanel(o.goals)}
     <div class="grid grid-4">
-      ${stat('Revenue this month', eur(m.gross_cents, { round: true }), `${eur(m.net_cents)} excl. VAT · ${eur(m.vat_cents)} VAT`)}
       ${stat("Today's bookings", o.todays_bookings.length, `${o.upcoming_count} upcoming in total`)}
-      ${stat('Occupancy', pctf(o.occupancy_30d), `last 30 days · next 7 days ${pctf(o.occupancy_next7)}`)}
       ${stat('Customers', o.customers, `+${o.new_customers_30d} in 30 days · ${o.corporate_clients} corporate clients`)}
-    </div>
-    <div class="grid grid-4" style="margin-top:16px">
-      ${stat('Revenue excl. VAT (month)', eur(m.net_cents, { round: true }), 'what you keep before costs')}
-      ${stat('VAT this month', eur(m.vat_cents, { round: true }), 'to declare to the tax office')}
       ${stat('Refunds this month', eur(m.refunds_cents, { round: true }), 'cancellations only')}
       ${stat('Open wallet balances', eur(o.wallet.outstanding_cents, { round: true }), `prepaid by customers · top-ups this month ${eur(o.wallet.topups_month.total)}`)}
     </div>
     <div class="grid" style="grid-template-columns:2fr 1fr;margin-top:16px">
-      <div class="card"><div class="card-head"><span class="panel-title">Revenue · last 14 days (incl. VAT)</span><a href="#/finance" class="small gold">Finance</a></div><div class="chart" id="rev"></div></div>
+      <div class="card"><div class="card-head"><span class="panel-title">Betalingen ontvangen · laatste 14 dagen (incl. btw)</span><a href="#/finance" class="small gold">Finance</a></div><div class="chart" id="rev"></div></div>
       <div class="card"><div class="card-head"><span class="panel-title">Today</span><a href="#/calendar" class="small gold">Planner</a></div>
         ${o.todays_bookings.length ? `<div class="list">${o.todays_bookings.map((b) => `<a class="list-row" href="#/bookings/${b.id}"><div class="display" style="font-size:24px;width:64px">${fmt.time(b.start_at)}</div><div class="grow"><div class="small">${esc(b.host || '—')}</div><div class="muted tiny">${b.type === 'shared' ? `Open · ${b.participants}/${b.capacity}` : 'Private'}</div></div>${typeB(b.type)}</a>`).join('')}</div>` : '<div class="muted small">No bookings today.</div>'}</div>
     </div>
@@ -329,8 +323,8 @@ async function overview() {
       <div class="card"><div class="card-head"><span class="panel-title">Popular booking times · 90 days</span></div><div class="chart" id="hours"></div></div>
       <div class="card"><div class="card-head"><span class="panel-title">Totals</span></div>
         <div class="kv"><span>Total confirmed bookings</span><span>${o.total_bookings}</span></div>
-        <div class="kv"><span>Individual revenue (month)</span><span>${eur(m.individual_cents)}</span></div>
-        <div class="kv"><span>Corporate revenue (month)</span><span>${eur(m.corporate_cents)}</span></div>
+        <div class="kv"><span>Betaald door klanten (maand, incl. btw)</span><span>${eur(m.individual_cents)}</span></div>
+        <div class="kv"><span>Betaalde bedrijfsfacturen (maand, incl. btw)</span><span>${eur(m.corporate_cents)}</span></div>
         <div class="kv"><span>Refunds (month)</span><span>${eur(m.refunds_cents)}</span></div>
         <div class="kv"><span>Wallet top-ups (month)</span><span>${eur(o.wallet.topups_month.total)}</span></div>
         <div class="kv"><span>Open wallet balances (prepaid)</span><span>${eur(o.wallet.outstanding_cents)}</span></div>
@@ -342,7 +336,7 @@ async function overview() {
   view.querySelectorAll('#payPanel [data-paid]').forEach((b) => b.onclick = () => markPaid(allInv.find((i) => i.id === +b.dataset.paid), overview));
   initGoals(o.goals);
   barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
-  const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0')).filter((h) => +h >= 6 && +h <= 22);
+  const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
   barChart($('#hours'), hoursAll.map((h) => ({ label: h, tipLabel: `${h}:00`, value: o.popular_hours.find((x) => x.hour === h)?.count || 0 })), { fmtV: (v) => String(Math.round(v)), height: 200 });
 }
 

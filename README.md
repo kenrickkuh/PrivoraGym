@@ -69,12 +69,12 @@ The overview opens with **Opbrengst · excl. btw** (Dag / Week / Maand, browse w
 Everything that is booked or planned counts at once, on the day of the session, also when that day is still to come.
 
 - **Privéboekingen**: bookings by customers, excl. VAT, on the session day, after refunds (a cancelled booking with a refund drops out again).
-- **Bedrijven**: every fixed company hour in the planning is worth its share of the package: monthly price excl. VAT ÷ the company's fixed hours in that calendar month, on its day, paid or not (payment status is under Betalingen bedrijven).
+- **Bedrijven**: every fixed company hour in the planning has one fixed value: package price excl. VAT per year ÷ package hours per year (monthly price × 12 ÷ (hours per week × 52); Bronze ≈ €36.92, Silver ≈ €35.08, Gold Experience ≈ €33.23), on its day, paid or not (payment status is under Betalingen bedrijven). A company that plans all its package hours adds exactly its package price over the year.
 - **Totaal**, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
 - **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), in a gold gauge. The marks on the gauge are the occupancy you need for each step: break-even % = break-even amount ÷ hourly price excl. VAT ÷ open hours. The status reads *Uit de kosten* once break-even is reached, otherwise how many hours are still missing.
 
-The week and month ratings of the goals panel use the same figure. The VAT overview below (based on payments) is for the VAT return.
+The week and month ratings of the goals panel (right below) use the same figure. Goals in hours per day count 7 rental days a week and 30 a month (open 24/7; set in Settings → Doelen). The tiles further down (payments received, paid company invoices) are cash in, incl. VAT, and are labelled as such. The VAT overview below (based on payments) is for the VAT return.
 
 ## Company packages
 

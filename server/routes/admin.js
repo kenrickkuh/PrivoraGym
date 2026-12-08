@@ -124,31 +124,27 @@ function rate(value, steps, bad, unit) {
 /**
  * Earnings (opbrengst) for the dashboard, all EXCLUDING VAT:
  * - private: bookings by customers, dated on the day of the session (future sessions included), after refunds;
- * - companies: every fixed company hour in the planning is worth its share of the package: monthly package price excl.
- *   VAT ÷ the company's fixed hours in that calendar month, counted on its day.
+ * - companies: every fixed company hour in the planning has one fixed value: the package price per year ÷ the package
+ *   hours per year (monthly price × 12 ÷ (hours per week × 52)), counted on its day. A company that plans all its
+ *   package hours thus adds exactly its package price over the year; a plan that is not (yet) complete counts for less.
  * Everything booked or planned counts at once, whether the day has passed or not. Payment status is shown separately.
  */
+function companyHourValue(accountId, vatBp = S.getSetting('pricing').vat_rate_bp) {
+  const p = get('SELECT p.monthly_price_cents c, p.hours_per_week h FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', accountId);
+  if (!p || !p.h) return { net: 0, vat: 0 };
+  const { net, vat } = vatSplit(p.c, vatBp);
+  const f = 12 / (52 * p.h);
+  return { net: net * f, vat: vat * f };
+}
 function companyAccrual(from, to) {
   const blocks = all(`SELECT r.start_at, r.end_at, r.corporate_account_id acc FROM reservations r
     WHERE r.type='blocked' AND r.status='confirmed' AND r.corporate_account_id IS NOT NULL AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at`, from, to);
   const vatBp = S.getSetting('pricing').vat_rate_bp;
   const cache = new Map();
-  const share = (acc, ts) => {
-    const p = parts(ts); const key = `${acc}|${p.y}-${p.m}`;
-    if (!cache.has(key)) {
-      const ms = localToUtc(`${p.y}-${String(p.m).padStart(2, '0')}-01`, 0);
-      const me = localToUtc(p.m === 12 ? `${p.y + 1}-01-01` : `${p.y}-${String(p.m + 1).padStart(2, '0')}-01`, 0);
-      const minutes = get(`SELECT COALESCE(SUM((end_at - start_at) / 60000), 0) n FROM reservations WHERE type='blocked' AND status='confirmed' AND corporate_account_id=? AND start_at >= ? AND start_at < ?`, acc, ms, me).n;
-      const price = get('SELECT p.monthly_price_cents c FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id WHERE a.id=?', acc)?.c || 0;
-      const { net, vat } = vatSplit(price, vatBp);
-      cache.set(key, { net, vat, minutes });
-    }
-    return cache.get(key);
-  };
+  const val = (id) => { if (!cache.has(id)) cache.set(id, companyHourValue(id, vatBp)); return cache.get(id); };
   return blocks.map((b) => {
-    const s = share(b.acc, b.start_at); const min = (b.end_at - b.start_at) / 60000;
-    const f = s.minutes ? min / s.minutes : 0;
-    return { ...b, minutes: min, net_cents: Math.round(s.net * f), vat_cents: Math.round(s.vat * f) };
+    const v = val(b.acc); const min = (b.end_at - b.start_at) / 60000;
+    return { ...b, minutes: min, net_cents: Math.round((v.net * min) / 60), vat_cents: Math.round((v.vat * min) / 60) };
   });
 }
 /** Private bookings dated on the SESSION day (also future sessions): paid amount, minus open-session settlements and refunds. */

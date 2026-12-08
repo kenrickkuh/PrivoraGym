@@ -381,10 +381,10 @@ test('admin: overview, settings change applies to prices', async () => {
   let r = await admin('GET', '/api/admin/overview');
   assert.equal(r.status, 200);
   assert.ok(r.body.total_bookings > 0);
-  // goals on revenue excl. VAT: €2.500 / €4.400 per month, 6 h and 10 h/day × €33,06 × 25 days; weeks = month × 12/52 or × 6 days
+  // goals on revenue excl. VAT: €2.500 / €4.400 per month, 6 h and 10 h/day × €33,06 × 30 days (open 24/7); weeks = month × 12/52 or × 7 days
   const gl = r.body.goals;
-  assert.deepEqual(gl.steps.map((m) => m.month_cents), [250000, 440000, 495900, 826500]);
-  assert.deepEqual(gl.steps.map((m) => m.week_cents), [57692, 101538, 119016, 198360]);
+  assert.deepEqual(gl.steps.map((m) => m.month_cents), [250000, 440000, 595080, 991800]);
+  assert.deepEqual(gl.steps.map((m) => m.week_cents), [57692, 101538, 138852, 231420]);
   const cw = gl.weeks[gl.weeks.length - 1];
   assert.ok(cw.current && cw.rating.key && cw.reached.length === 4);
   assert.ok(gl.months[gl.months.length - 1].current);
@@ -673,19 +673,19 @@ test('earnings: fixed company hours count as revenue excl. VAT, spread over the 
   // 4 h per week: Tuesday and Thursday 07:00-09:00
   const plan = await admin('PUT', `/api/admin/corporate/accounts/${id}/plan`, { hours: [['tue', '07:00'], ['tue', '08:00'], ['thu', '07:00'], ['thu', '08:00']].map(([weekday, time]) => ({ weekday, time })) });
   assert.equal(plan.status, 200, JSON.stringify(plan.body));
-  // next month: all company hours lie in the future and already count; together they are worth the package excl. VAT
+  // next month: all company hours lie in the future and already count
   const p = util.localDate(Date.now()); let y = +p.slice(0, 4); let m = +p.slice(5, 7) + 1; if (m > 12) { m = 1; y++; }
   const next = `${y}-${String(m).padStart(2, '0')}-01`;
   const v = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body;
   const { net } = util.vatSplit(pk.monthly_price_cents, 2100);
+  // each fixed company hour = package per year ÷ package hours per year; 4 h per week planned = the whole package (Silver 6 h: 4/6)
   const mine = get(`SELECT COUNT(*) n FROM reservations WHERE corporate_account_id=? AND status='confirmed' AND start_at >= ? AND start_at < ?`, id, util.localToUtc(next, 0), util.localToUtc(util.addDays(v.to, 1), 0)).n;
   assert.ok(mine >= 16, 'about 4 h x 4-5 weeks');
-  // this company alone already brings the full package excl. VAT for that month (other test companies may add more)
-  assert.ok(v.totals.company.net_cents >= net - mine, `${v.totals.company.net_cents} >= ${net}`);
+  const hour = (net * 12) / (52 * pk.hours_per_week);
   const before = v.totals.company.net_cents;
   await admin('PATCH', `/api/admin/corporate/accounts/${id}`, { status: 'cancelled' });
   const after = (await admin('GET', `/api/admin/earnings?kind=month&date=${next}`)).body.totals.company.net_cents;
-  assert.ok(Math.abs(before - after - net) <= mine, `the company's share was ${before - after}, package excl. VAT ${net}`);
+  assert.ok(Math.abs(before - after - mine * hour) <= mine, `the company's share was ${before - after}, expected ${mine} h x ${hour}`);
   const ours = v.days.reduce((t, d) => t + d.company_net_cents, 0);
   assert.equal(ours, v.totals.company.net_cents);
   // a future month already counts everything that is booked or planned

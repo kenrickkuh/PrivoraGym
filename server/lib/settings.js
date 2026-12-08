@@ -69,8 +69,8 @@ const DEFAULTS = {
     bad_month_cents: 150000,      // below this a month counts as a bad month
     target_hours_per_day: 6,      // goal: 6 rented hours a day
     ultimate_hours_per_day: 10,   // ultimate goal: 10 rented hours a day
-    open_days_per_month: 25,      // rental days per month
-    open_days_per_week: 6,        // rental days per week
+    open_days_per_month: 30,      // rental days per month (open 24/7)
+    open_days_per_week: 7,        // rental days per week (open 24/7)
   },
   business: {
     name: 'PRIVORA',
@@ -210,6 +210,17 @@ function ensureDefaults() {
   if (!get("SELECT 1 FROM settings WHERE key = '_migration_open_24_7'")) {
     run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(DEFAULTS.opening_hours), Date.now(), 'opening_hours');
     run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_open_24_7', '1', Date.now());
+  }
+  // one-time: open 24/7 means 7 rental days a week and 30 a month (only when the old 6 / 25 were still set)
+  if (!get("SELECT 1 FROM settings WHERE key = '_migration_goal_days_247'")) {
+    const row = get("SELECT value FROM settings WHERE key = 'goals'");
+    if (row) {
+      const g = JSON.parse(row.value);
+      if (g.open_days_per_week === 6 || g.open_days_per_week == null) g.open_days_per_week = 7;
+      if (g.open_days_per_month === 25 || g.open_days_per_month == null) g.open_days_per_month = 30;
+      run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(g), Date.now(), 'goals');
+    }
+    run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_goal_days_247', '1', Date.now());
   }
   // one-time: the club is in Hasselt and the contact address is info@privora.com (only replaces the old defaults)
   if (!get("SELECT 1 FROM settings WHERE key = '_migration_hasselt'")) {
