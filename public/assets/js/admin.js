@@ -208,6 +208,14 @@ function incLabel(kind, x) {
   if (kind === 'quarters') return `${x.label.slice(-1)}e kwartaal ${x.label.slice(0, 4)}`;
   return x.label;
 }
+/** Companies in a period, per company: name + package (a 2nd invoice in the same period is its next period, billed in advance). */
+function coLine(c) {
+  const L = c.companies || [];
+  if (!L.length) return 'geen pakketfacturen';
+  const extra = (x) => (x.invoices > 1 ? ` (${x.invoices} facturen: ${x.periods.map((p) => p.split(' – ').map((d) => fmt.dom(dateNoon(d)) + ' ' + MONTHS_NL[Number(d.slice(5, 7)) - 1].slice(0, 3)).join(' – ')).join(' en ')})` : '');
+  if (L.length <= 3) return L.map((x) => `${esc(x.name)} · ${esc(x.package)}${extra(x)}`).join(' · ');
+  return `${L.length} bedrijven · ${c.packages.map((p) => `${p.n} × ${esc(p.name)}`).join(' · ')}`;
+}
 function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   const el = $('#income'); if (!el) return;
   const list = I[kind]; const x = list[i];
@@ -216,13 +224,13 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
       <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${INC_KINDS.map(([k, l]) => `<button data-ik="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <button class="icon-btn" data-step="-1" ${i ? '' : 'disabled'} aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:150px;text-align:center"><span>${incLabel(kind, x)}</span>${x.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-step="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="grid grid-3" style="gap:12px;margin:6px 0 16px">
-      <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">${nlNum(x.individual.hours + x.corporate.hours)} u verhuurd · ${x.individual.bookings} boekingen + ${x.corporate.n} pakketfacturen</div></div>
+      <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">${nlNum(x.individual.hours + x.corporate.hours)} u verhuurd · ${x.individual.bookings} boekingen + ${x.corporate.companies.length} ${x.corporate.companies.length === 1 ? 'bedrijf' : 'bedrijven'}</div></div>
       <div class="inc-tile vat"><div class="muted tiny eyebrow">Naar de btw</div><div class="display">${eur(x.total.vat_cents, { round: true })}</div><div class="muted tiny">zet dit apart voor de btw-aangifte</div></div>
       <div class="inc-tile net"><div class="muted tiny eyebrow">Voor jou (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">telt voor je doelen, vóór kosten</div></div>
     </div>
     <div class="table-wrap inc-table" style="border:0"><table class="table"><thead><tr><th></th><th class="r">Incl. btw</th><th class="r">Btw</th><th class="r">Excl. btw</th></tr></thead><tbody>
       ${row('Individueel', `${x.individual.bookings} ${x.individual.bookings === 1 ? 'boeking' : 'boekingen'} · ${nlNum(x.individual.hours)} u verhuurd${x.individual.bookings ? ` · gemiddeld ${eur(Math.round(x.individual.gross_cents / x.individual.bookings))} per boeking` : ''}`, x.individual)}
-      ${row('Bedrijven', `${x.corporate.packages.length ? x.corporate.packages.map((p) => `${p.n} × ${esc(p.name)}`).join(' · ') : 'geen pakketfacturen'} · ${nlNum(x.corporate.hours)} u vaste uren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
+      ${row('Bedrijven', `${coLine(x.corporate)} · ${nlNum(x.corporate.hours)} u vaste uren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
       ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
     </tbody></table></div>
     <p class="muted tiny" style="margin:10px 0 0">Dezelfde cijfers als in Financiën: boekingen op de dag van betaling, bedrijfspakketten op de factuurdatum, terugbetalingen eraf. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;

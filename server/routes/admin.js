@@ -531,10 +531,10 @@ function salesLines(from, to) {
     lines.push({ date: x.at, doc: x.reference, kind: 'private', customer: name(x.first_name, x.last_name, x.email), text: `${x.rtype === 'shared' ? 'Open sessie' : 'Privésessie'} ${x.start_at ? `${localDate(x.start_at)} ${localTime(x.start_at)}` : ''} · ${x.res || ''}`.trim(),
       reservation_id: x.rid, reservation_status: x.rstatus, hours: x.start_at ? (x.end_at - x.start_at) / 3600000 : 0, net_cents: x.n, vat_cents: x.v, gross_cents: x.g, vat_rate_bp: x.bp, paid_via: x.provider === 'wallet' ? 'tegoed' : x.provider === 'manual' ? 'manueel' : 'kaart', test: x.mode === 'test' || !!x.is_sample });
   }
-  for (const x of all(`SELECT i.number, i.created_at, i.amount_cents g, i.vat_cents v, i.net_cents n, i.vat_rate_bp bp, i.status, i.paid_at, i.period_start, i.period_end, i.is_sample, a.name, a.vat_number, p.name pkg
+  for (const x of all(`SELECT i.number, i.created_at, i.amount_cents g, i.vat_cents v, i.net_cents n, i.vat_rate_bp bp, i.status, i.paid_at, i.period_start, i.period_end, i.is_sample, a.id aid, a.name, a.vat_number, p.name pkg
       FROM corporate_invoices i JOIN corporate_accounts a ON a.id=i.corporate_account_id LEFT JOIN corporate_packages p ON p.id=i.package_id
       WHERE i.status != 'void' AND i.created_at >= ? AND i.created_at < ?`, from, to)) {
-    lines.push({ date: x.created_at, doc: x.number, kind: 'company', customer: x.name, vat_number: x.vat_number, package: x.pkg || 'Pakket', text: `Pakket ${x.pkg || ''} · ${localDate(x.period_start)} – ${localDate(x.period_end)}`,
+    lines.push({ date: x.created_at, doc: x.number, kind: 'company', customer: x.name, account_id: x.aid, vat_number: x.vat_number, package: x.pkg || 'Pakket', period_start: x.period_start, period_end: x.period_end, text: `Pakket ${x.pkg || ''} · ${localDate(x.period_start)} – ${localDate(x.period_end)}`,
       net_cents: x.n, vat_cents: x.v, gross_cents: x.g, vat_rate_bp: x.bp, paid: x.status === 'paid', paid_at: x.paid_at, test: !!x.is_sample });
   }
   for (const x of all(`SELECT f.created_at, f.amount_cents g, f.vat_cents v, f.net_cents n, f.reason, f.provider_refund_id, p.reference, p.vat_rate_bp bp, p.mode, p.is_sample, pr.first_name, pr.last_name, u.email
@@ -556,10 +556,17 @@ function salesSummary(from, to, hoursTo = to) {
   // bookings: each session once (an open session has a payment per person), cancelled ones left out
   const sessions = new Map();
   for (const x of L) if (x.kind === 'private' && x.reservation_id && x.reservation_status !== 'cancelled') sessions.set(x.reservation_id, x.hours);
+  // per company (not per invoice): a company can get two invoices in one month (its first period and the next one in advance)
+  const byCo = new Map();
+  for (const x of L) if (x.kind === 'company') {
+    const c = byCo.get(x.account_id) || { name: x.customer, package: x.package, invoices: 0, periods: [] };
+    c.invoices++; c.periods.push(`${localDate(x.period_start)} – ${localDate(x.period_end)}`); byCo.set(x.account_id, c);
+  }
+  const companies = [...byCo.values()];
   const packages = {};
-  for (const x of L) if (x.kind === 'company') packages[x.package] = (packages[x.package] || 0) + 1;
+  for (const c of companies) packages[c.package] = (packages[c.package] || 0) + 1;
   return { individual: { ...priv, bookings: sessions.size, hours: [...sessions.values()].reduce((t, h) => t + h, 0) },
-    corporate: { ...comp, paid_gross_cents: paid, packages: Object.entries(packages).map(([name, n]) => ({ name, n })), hours: companyHours(from, hoursTo) }, total: sumLines(L) };
+    corporate: { ...comp, paid_gross_cents: paid, companies, packages: Object.entries(packages).map(([name, n]) => ({ name, n })), hours: companyHours(from, hoursTo) }, total: sumLines(L) };
 }
 function accounting(kind, date) {
   const P = accountingPeriod(kind, date);
