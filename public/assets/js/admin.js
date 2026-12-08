@@ -129,31 +129,47 @@ function egChart(v) {
   const goalLine = perDay ? `<line x1="0" x2="${W}" y1="${y(perDay)}" y2="${y(perDay)}" class="eg-goal"/><text x="${W - 4}" y="${y(perDay) - 5}" text-anchor="end" class="eg-ax">doel ${esc(dayGoal.label)} · ${eur(perDay, { round: true })}/dag</text>` : '';
   return `<svg viewBox="0 0 ${W} ${H}" class="eg-chart" preserveAspectRatio="none" role="img" aria-label="Opbrengst per dag">${bars}${goalLine}</svg>`;
 }
-/** Occupancy gauge: booked + planned hours as % of all open hours, with the break-even % (excl. VAT) as the goal. */
-function occGauge(v) {
+/**
+ * Occupancy (bezetting) against the goal: booked + planned hours ÷ open hours, as a bar with the break-even and the
+ * goal marked, a clear status (under / on / over goal) and, for a week or month, one cell per day.
+ */
+const OCC_STATE = {
+  bad: ['▼', 'Onder break-even'], below: ['▼', 'Onder doel'], on: ['●', 'Op doel'], over: ['▲', 'Boven doel'],
+};
+const occState = (pct, be, goal) => (pct < be ? 'bad' : pct < goal * 0.95 ? 'below' : pct <= goal * 1.05 ? 'on' : 'over');
+function occBar(v) {
   const O = v.occupancy; if (!O || !O.open_hours) return '';
-  const be = O.steps[0]; const ok = O.pct >= be.pct; const gap = Math.max(0, be.hours - O.booked_hours);
-  const R = 92; const cx = 120; const cy = 116;
-  const pt = (p, r = R) => { const a = Math.PI * (1 - Math.min(100, p) / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
-  const arc = `M ${cx - R} ${cy} A ${R} ${R} 0 0 1 ${cx + R} ${cy}`;
-  const tick = (x, i) => { const [a1, b1] = pt(x.pct, R - 13); const [a2, b2] = pt(x.pct, R + 13); const [lx, ly] = pt(x.pct, R + 25);
-    return `<line x1="${a1}" y1="${b1}" x2="${a2}" y2="${b2}" class="occ-tick ${O.pct >= x.pct ? 'hit' : ''} ${i === 0 ? 'be' : ''}"/>${i === 0 ? `<text x="${lx}" y="${ly}" class="occ-tl" text-anchor="middle">${nlNum(x.pct)}%</text>` : ''}`; };
-  const fill = Math.max(0.6, Math.min(100, O.pct));
-  return `<div class="occ ${ok ? 'ok' : ''}">
-    <div class="occ-gauge"><svg viewBox="0 0 240 136" role="img" aria-label="Bezetting ${nlNum(O.pct)}%, break-even bij ${nlNum(be.pct)}%">
-      <defs><linearGradient id="occG" x1="0" x2="1"><stop offset="0" stop-color="#7d6330"/><stop offset=".55" stop-color="#C5A45A"/><stop offset="1" stop-color="#EBD39A"/></linearGradient></defs>
-      <path d="${arc}" class="occ-track"/>
-      <path d="${arc}" class="occ-fill" pathLength="100" stroke-dasharray="${fill} 100"/>
-      ${O.steps.map(tick).join('')}
-      <text x="${cx - R}" y="${cy + 16}" class="occ-tl" text-anchor="middle">0%</text><text x="${cx + R}" y="${cy + 16}" class="occ-tl" text-anchor="middle">100%</text>
-    </svg>
-    <div class="occ-mid"><div class="display ${ok ? 'gold' : ''}">${nlNum(O.pct)}<small>%</small></div><div class="muted tiny eyebrow">bezetting</div></div></div>
-    <div class="occ-info">
-      <div class="occ-status">${ok ? `<span class="occ-pill ok">${icon('check', 14)} Uit de kosten</span>` : `<span class="occ-pill">Nog ${nlNum(Math.round(gap * 10) / 10)} u tot break-even</span>`}</div>
-      <div class="small" style="margin:10px 0 4px"><b style="font-weight:500">${nlNum(O.booked_hours)} u</b> <span class="muted">geboekt en ingepland van de ${nlNum(O.open_hours)} u open${O.open_hours === v.days.length * 24 ? " (24/7)" : ""}</span></div>
-      <div class="muted tiny">Break-even bij <b class="gold" style="font-weight:500">${nlNum(be.pct)}%</b> bezetting = ${nlNum(be.hours)} u × ${eur(O.price_ex_vat_cents)} excl. btw</div>
-      <div class="occ-steps">${O.steps.map((x, i) => `<div class="occ-step ${O.pct >= x.pct ? 'hit' : ''}"><span>${O.pct >= x.pct ? '✓' : '○'} ${esc(x.label)}</span><b>${nlNum(x.pct)}%</b><em>${nlNum(x.hours)} u</em></div>`).join('')}</div>
-    </div></div>`;
+  const st = (k) => O.steps.find((x) => x.key === k);
+  const be = st('base'); const goal = st('target'); const top = st('ultimate');
+  const state = occState(O.pct, be.pct, goal.pct);
+  const max = Math.max(top.pct * 1.12, O.pct * 1.06, 1);
+  const x = (p) => `${Math.min(100, (p / max) * 100)}%`;
+  const ofGoal = goal.pct ? Math.round((O.pct / goal.pct) * 100) : 0;
+  const diffH = Math.round((O.booked_hours - goal.hours) * 10) / 10;
+  const msg = state === 'bad' ? `Nog ${nlNum(Math.round((be.hours - O.booked_hours) * 10) / 10)} u om uit de kosten te geraken`
+    : state === 'below' ? `Uit de kosten · nog ${nlNum(-diffH)} u tot je doel`
+    : state === 'on' ? 'Precies op koers' : `${nlNum(diffH)} u meer dan je doel`;
+  const perDay = O.open_hours / v.days.length;
+  const cells = v.kind === 'day' ? '' : `<div class="occ2-days">${v.days.map((d) => {
+    const h = d.private_hours + d.company_hours; const p = perDay ? (h / perDay) * 100 : 0; const s = d.future && !h ? 'none' : occState(p, be.pct, goal.pct);
+    return `<i class="occ2-c s-${s} ${d.future ? 'fut' : ''}" title="${fmt.day(dateNoon(d.date))} · ${nlNum(h)} u · ${nlNum(Math.round(p * 10) / 10)}% · ${s === 'none' ? 'nog niets geboekt' : OCC_STATE[s][1]}"><b>${Number(d.date.slice(8))}</b></i>`;
+  }).join('')}</div><div class="occ2-legend">${['bad', 'below', 'on', 'over'].map((k) => `<span><i class="occ2-c s-${k}"></i>${OCC_STATE[k][1]}</span>`).join('')}<span class="muted">per dag · lichter = nog te komen, grijs = nog niets geboekt</span></div>`;
+  return `<div class="occ2 s-${state}">
+    <div class="occ2-top">
+      <div><div class="muted tiny eyebrow">Bezetting</div><div class="display occ2-big">${nlNum(O.pct)}<small>%</small></div><div class="muted tiny">${nlNum(O.booked_hours)} u van ${nlNum(O.open_hours)} u open</div></div>
+      <div class="occ2-status"><span class="occ2-pill s-${state}">${OCC_STATE[state][0]} ${OCC_STATE[state][1]}</span><div class="small" style="margin-top:8px">${msg}</div></div>
+      <div class="occ2-of"><div class="muted tiny eyebrow">Van je doel</div><div class="display">${ofGoal}<small>%</small></div><div class="muted tiny">doel ${nlNum(goal.pct)}% · ${esc(goal.label)}</div></div>
+    </div>
+    <div class="occ2-track">
+      <i class="occ2-band b-bad" style="left:0;width:${x(be.pct)}"></i>
+      <i class="occ2-band b-below" style="left:${x(be.pct)};width:calc(${x(goal.pct)} - ${x(be.pct)})"></i>
+      <i class="occ2-band b-good" style="left:${x(goal.pct)};width:calc(${x(top.pct)} - ${x(goal.pct)})"></i>
+      <i class="occ2-band b-top" style="left:${x(top.pct)};right:0"></i>
+      <i class="occ2-fill s-${state}" style="width:${x(Math.max(O.pct, 0.4))}"></i>
+      ${[[be, 'Break-even', 'up'], [goal, 'Doel', 'up goal'], [st('salary'), 'Kosten + loon', 'down'], [top, top.label, 'down']].map(([m, l, c]) => `<span class="occ2-m ${c}" style="left:${x(m.pct)}"><em>${esc(l)} ${nlNum(m.pct)}%</em></span>`).join('')}
+    </div>
+    ${cells}
+  </div>`;
 }
 function drawEarnings(v) {
   const el = $('#earn'); if (!el) return;
@@ -174,7 +190,7 @@ function drawEarnings(v) {
     <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
       <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}` : 'alle doelen behaald'}</span></div>
       <div class="eg-track"><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
-    ${occGauge(v)}
+    ${occBar(v)}
     ${egChart(v)}
     <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
     <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een bedrijf met een pakket telt elke maand voor zijn volle pakketprijs excl. btw (per dag: pakketprijs ÷ dagen van de maand), betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
@@ -183,9 +199,10 @@ function drawEarnings(v) {
   el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));
 }
 /** Income & VAT: individual vs company income, each incl. VAT = VAT to pay + income excl. VAT. */
-const INC_KINDS = [['weeks', 'Week'], ['months', 'Maand'], ['quarters', 'Kwartaal'], ['years', 'Jaar']];
+const INC_KINDS = [['days', 'Dag'], ['weeks', 'Week'], ['months', 'Maand'], ['quarters', 'Kwartaal'], ['years', 'Jaar']];
 const MONTHS_NL = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
 function incLabel(kind, x) {
+  if (kind === 'days') { const t = fmt.day(dateNoon(x.label)); return x.label === todayStr() ? `Vandaag · ${t}` : t; }
   if (kind === 'weeks') { const e = addDays(x.label, 6); return `Week ${fmt.dom(dateNoon(x.label))} – ${fmt.dom(dateNoon(e))} ${MONTHS_NL[Number(e.slice(5, 7)) - 1].slice(0, 3)}`; }
   if (kind === 'months') { const n = MONTHS_NL[Number(x.label.slice(5, 7)) - 1]; return `${n[0].toUpperCase()}${n.slice(1)} ${x.label.slice(0, 4)}`; }
   if (kind === 'quarters') return `${x.label.slice(-1)}e kwartaal ${x.label.slice(0, 4)}`;

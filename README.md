@@ -72,7 +72,7 @@ Everything that is booked or planned counts at once, on the day of the session, 
 - **Bedrijven**: a company that took a package counts at its full package price excl. VAT every month, from its start day as long as it is a customer (a cancelled company until the end of its last paid period); per day that is the monthly price ÷ the days of the month. Paid or not (payment status is under Betalingen bedrijven). Its fixed hours show as hours.
 - **Totaal**, a goal bar with the four steps (break-even, costs + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
-- **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), in a gold gauge. The marks on the gauge are the occupancy you need for each step: break-even % = break-even amount ÷ hourly price excl. VAT ÷ open hours. The status reads *Uit de kosten* once break-even is reached, otherwise how many hours are still missing.
+- **Bezetting** (occupancy): booked + planned hours ÷ every open hour of the period (24/7 = 24 h a day), as a bar against the goal: break-even and the goal (target hours per day) are marked, with a status (Onder break-even / Onder doel / Op doel within ±5% / Boven doel), the % of the goal, and for a week or month one cell per day in the same colours.
 
 The week and month ratings of the goals panel (right below) use the same figure. Goals in hours per day count 7 rental days a week and 30 a month (open 24/7; set in Settings → Doelen). The tiles further down (payments received, paid company invoices) are cash in, incl. VAT, and are labelled as such. The VAT overview below (based on payments) is for the VAT return.
 
@@ -99,7 +99,7 @@ Per month, quarter or year (browse with the arrows), on one basis: bookings on t
 - **Omzet per soort**, **Geld binnen en buiten**, the wallet movements (opening balance → closing balance) and open company invoices.
 - **Verkoopdagboek**: every sale and credit note, filterable, with a CSV export (semicolon separated, decimal comma: opens directly in Excel) — `GET /api/admin/accounting?kind=month|quarter|year&date=YYYY-MM-DD[&format=csv]`.
 
-The overview's **Binnengekomen & btw** panel (at the top) shows the same figures.
+The overview's **Binnengekomen & btw** panel (at the top; per day, week, month, quarter or year) shows the same figures, with the number of bookings, hours rented and the packages invoiced.
 
 ## Company payments (admin overview)
 

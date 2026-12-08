@@ -570,7 +570,7 @@ test('income overview: individual + companies = total, VAT split per period', as
   const admin = client();
   await admin('POST', '/api/auth/login', { email: 'admin@privora.be', password: 'PrivoraAdmin!2026' });
   const o = (await admin('GET', '/api/admin/overview')).body;
-  for (const k of ['weeks', 'months', 'quarters', 'years']) {
+  for (const k of ['days', 'weeks', 'months', 'quarters', 'years']) {
     assert.ok(o.income[k].length >= 2);
     for (const x of o.income[k]) {
       for (const f of ['gross_cents', 'vat_cents', 'net_cents']) assert.equal(x.individual[f] + x.corporate[f], x.total[f], `${k} ${x.label} ${f}`);

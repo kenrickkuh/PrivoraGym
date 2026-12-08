@@ -65,7 +65,9 @@ function incomeOverview(now = Date.now()) {
   const q0 = Math.floor((p.m - 1) / 3) * 3 + 1;
   const quarters = Array.from({ length: 6 }, (_, i) => { const m = q0 - 3 * (5 - i); const f = ym(p.y, m); return { label: `${f.slice(0, 4)} Q${Math.floor((Number(f.slice(5, 7)) - 1) / 3) + 1}`, ...split(localToUtc(f, 0), localToUtc(ym(p.y, m + 3), 0)) }; });
   const years = [p.y - 1, p.y].map((y) => ({ label: String(y), ...split(localToUtc(`${y}-01-01`, 0), localToUtc(`${y + 1}-01-01`, 0)) }));
-  return { weeks, months, quarters, years };
+  const today = localDate(now);
+  const days = Array.from({ length: 31 }, (_, i) => { const d = addDays(today, i - 30); return { label: d, ...split(localToUtc(d, 0), localToUtc(addDays(d, 1), 0)) }; });
+  return { days, weeks, months, quarters, years };
 }
 function walletStats() {
   const ms = monthStart(Date.now());
