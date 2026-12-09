@@ -71,9 +71,9 @@ Everything that is booked or planned counts at once, on the day of the session, 
 
 - **Privéboekingen**: bookings by customers, excl. VAT, on the session day, after refunds (a cancelled booking with a refund drops out again).
 - **Bedrijven**: a company that took a package counts at its full package price excl. VAT every month, from its start day as long as it is a customer (a cancelled company until the end of its last paid period); per day that is the monthly price ÷ the days of the month. Paid or not (payment status is under Betalingen bedrijven). Its fixed hours show as hours.
-- **Totaal**, a goal bar with the five steps (break-even, + loan, + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
+- **Totaal**, a goal bar with the four steps (break-even = costs + loan, + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
 
-- **Bezetting** (occupancy): booked private hours + company package hours ÷ every open hour of the period (24/7 = 24 h a day). A package counts with its full hours (hours per week × 4 a month, spread over the days) as long as no weekly plan exists; once it is planned, the planned hours count. The marks on the bar (break-even, loan, pay, goal) are the hours at which the revenue above reaches that amount, so bar, status, "% of your goal" and "nog X u" always agree with the euro figures, package money included. For a week or month each day gets a cell coloured on that day's revenue against a day's share of the steps (future days without a private booking stay grey).
+- **Bezetting** (occupancy): booked private hours + company package hours ÷ every open hour of the period (24/7 = 24 h a day). A package counts with its full hours (hours per week × 4 a month, spread over the days) as long as no weekly plan exists; once it is planned, the planned hours count. The marks on the bar (break-even, pay, goal) are the hours at which the revenue above reaches that amount, so bar, status, "% of your goal" and "nog X u" always agree with the euro figures, package money included. For a week or month each day gets a cell coloured on that day's revenue against a day's share of the steps (future days without a private booking stay grey).
 
 The week and month ratings of the goals panel (right below) use the same figure. Goals in hours per day count 7 rental days a week and 30 a month (open 24/7; set in Settings → Doelen). The tiles further down (payments received, paid company invoices) are cash in, incl. VAT, and are labelled as such. The VAT overview below (based on payments) is for the VAT return.
 
@@ -117,15 +117,14 @@ The overview opens with **Inkomsten & btw**: everything that came in, per week, 
 
 ## Revenue goals (admin overview)
 
-The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Five steps, per week and per month. The costs come first, in the order they must be earned:
+The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month. The costs come first:
 
-1. Break-even — operating costs PRIVORA (€2.500/month)
-2. + Loan — repayment of €70.000 over 10 years at 5% (€742/month), cumulative €3.242
-3. + Own pay — the owner's salary, a cost for the company (€2.115/month), cumulative €5.357
-4. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
-5. 10 rented hours per day (ultimate goal)
+1. Break-even — operating costs PRIVORA (€2.500/month) + the loan repayment (€70.000 over 10 years at 5%: €742/month) = €3.242
+2. + Own pay — the owner's salary, a cost for the company (€2.115/month), cumulative €5.357
+3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
+4. 10 rented hours per day (ultimate goal)
 
-Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.357), Lening gedekt (≥ €3.242), Break-even (≥ €2.500), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
+Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.357), Break-even (≥ €3.242), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
 
 **Caching:** HTML, CSS and JS are served with `Cache-Control: no-cache` (ETag revalidation) and the service worker fetches code network-first, so a deploy never shows new pages with old styles.
 

@@ -64,8 +64,8 @@ const DEFAULTS = {
   goals: {
     // Owner's targets (financial plan), measured on revenue EXCLUDING VAT. Income tax is not part of it.
     // monthly costs, in the order they must be earned: operating costs first, then the loan, then the owner's pay
-    costs_base_cents: 250000,     // operating costs PRIVORA: break-even
-    loan_cents: 74200,            // loan repayment (€70,000 over 10 years at 5%)
+    costs_base_cents: 250000,     // operating costs PRIVORA
+    loan_cents: 74200,            // loan repayment (€70,000 over 10 years at 5%); break-even = operating costs + loan
     own_salary_cents: 211500,     // owner's pay (cost for the company)
     costs_salary_cents: 535700,   // computed: operating costs + loan + pay
     bad_month_cents: 150000,      // below this a month counts as a bad month
@@ -180,7 +180,7 @@ function validate(key, v) {
       o.loan_cents = int(o.loan_cents ?? 0, 0, 100000000, 'Loan repayment');
       o.own_salary_cents = int(o.own_salary_cents, 0, 100000000, 'Own salary');
       o.costs_salary_cents = o.costs_base_cents + o.loan_cents + o.own_salary_cents;
-      o.bad_month_cents = int(o.bad_month_cents, 0, o.costs_base_cents, 'Bad month threshold');
+      o.bad_month_cents = int(o.bad_month_cents, 0, o.costs_base_cents + o.loan_cents, 'Bad month threshold');
       o.target_hours_per_day = int(o.target_hours_per_day, 1, 24, 'Goal (hours per day)');
       o.ultimate_hours_per_day = int(o.ultimate_hours_per_day, o.target_hours_per_day, 24, 'Ultimate goal (hours per day)');
       o.open_days_per_month = int(o.open_days_per_month, 1, 31, 'Rental days per month');

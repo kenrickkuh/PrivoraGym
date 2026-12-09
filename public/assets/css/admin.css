@@ -78,7 +78,7 @@
 .goals-labels.below { height: 40px; }
 .goals-labels.below .gl { bottom: auto; top: 10px; }
 .goals-axis { display: flex; justify-content: space-between; margin-top: 12px; font-size: 11px; color: #6e6e6e; }
-.goal-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
+.goal-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 26px; }
 .goal-tile { border: 1px solid var(--border); border-radius: 14px; padding: 16px; background: #121212; }
 .goal-tile.ok { border-color: rgba(197,164,90,.45); background: linear-gradient(180deg, rgba(197,164,90,.08), #121212); }
 .goal-tile.miss { opacity: .8; }

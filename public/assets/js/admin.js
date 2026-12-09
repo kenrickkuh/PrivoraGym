@@ -50,7 +50,7 @@ function goalsPanel(G) {
       }).join('')}</div></div>
       <div><div class="goals-eyebrow">Maanden</div><div class="hist-list" id="monthList">${G.months.slice().reverse().map((m) => `<button class="hist-row" data-m="${G.months.indexOf(m)}"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</button>`).join('')}</div>
         <div class="rt-legend">
-          ${[['excellent', 'Uitstekend', `≥ ${G.steps[4].label}`], ['good', 'Goed', `≥ ${G.steps[3].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[2].month_cents)}`], ['loan', 'Lening gedekt', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
+          ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
         </div></div>
     </div>
     <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Een bedrijf telt elke maand voor zijn volle pakketprijs. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
@@ -166,7 +166,7 @@ function occBar(v) {
       <i class="occ2-band b-good" style="left:${x(goal.pct)};width:calc(${x(top.pct)} - ${x(goal.pct)})"></i>
       <i class="occ2-band b-top" style="left:${x(top.pct)};right:0"></i>
       <i class="occ2-fill s-${state}" style="width:${x(Math.max(O.pct, 0.4))}"></i>
-      ${[[be, 'Break-even', 'up'], [goal, 'Doel', 'up goal'], [st('loan'), 'Lening', 'down'], [st('salary'), 'Loon', 'down'], [top, top.label, 'down']].map(([m, l, c]) => `<span class="occ2-m ${c}" style="left:${x(m.pct)}"><em>${esc(l)} ${nlNum(m.pct)}%</em></span>`).join('')}
+      ${[[be, 'Break-even', 'up'], [goal, 'Doel', 'up goal'], [st('salary'), 'Loon', 'down'], [top, top.label, 'down']].map(([m, l, c]) => `<span class="occ2-m ${c}" style="left:${x(m.pct)}"><em>${esc(l)} ${nlNum(m.pct)}%</em></span>`).join('')}
     </div>
     ${cells}
   </div>`;
@@ -1031,10 +1031,10 @@ async function settings() {
       <form class="card stack" data-g="cancellation" style="--gap:12px"><span class="panel-title">Cancellation &amp; refunds</span><div class="grid grid-2">
         ${num('cancellation', 'full_refund_hours', 'Full refund if ≥ hours before')}${num('cancellation', 'partial_refund_hours', 'Partial refund if ≥ hours before')}${num('cancellation', 'partial_refund_percent', 'Partial refund %')}${num('cancellation', 'corporate_restore_hours', 'Company hours restored if ≥ hours')}</div><button class="btn btn-gold btn-sm">Save policy</button></form>
       <form class="card stack" data-g="goals" style="--gap:12px"><span class="panel-title">Doelen &amp; kosten (excl. btw)</span><div class="grid grid-2">
-        <label class="field"><span>1. Werkingskosten per maand — break-even (€)</span><input class="input" type="number" step="1" data-cents="costs_base_cents" value="${S.goals.costs_base_cents / 100}"></label>
-        <label class="field"><span>2. Lening: afbetaling per maand (€)</span><input class="input" type="number" step="1" data-cents="loan_cents" value="${(S.goals.loan_cents || 0) / 100}"></label>
+        <label class="field"><span>1. Werkingskosten per maand (€)</span><input class="input" type="number" step="1" data-cents="costs_base_cents" value="${S.goals.costs_base_cents / 100}"></label>
+        <label class="field"><span>2. Lening: afbetaling per maand (€) — 1 + 2 = break-even</span><input class="input" type="number" step="1" data-cents="loan_cents" value="${(S.goals.loan_cents || 0) / 100}"></label>
         <label class="field"><span>3. Jouw loon per maand, kost voor de BV (€)</span><input class="input" type="number" step="1" data-cents="own_salary_cents" value="${S.goals.own_salary_cents / 100}"></label>
-        <div class="field"><span>Totaal kosten per maand</span><div class="input" style="display:flex;align-items:center">${e0(S.goals.costs_base_cents + (S.goals.loan_cents || 0) + S.goals.own_salary_cents)}</div></div>
+        <div class="field"><span>Break-even (1 + 2) · met loon (1 + 2 + 3)</span><div class="input" style="display:flex;align-items:center">${e0(S.goals.costs_base_cents + (S.goals.loan_cents || 0))} · ${e0(S.goals.costs_base_cents + (S.goals.loan_cents || 0) + S.goals.own_salary_cents)}</div></div>
         <label class="field"><span>Slechte maand onder (€)</span><input class="input" type="number" step="1" data-cents="bad_month_cents" value="${S.goals.bad_month_cents / 100}"></label>
         ${num('goals', 'target_hours_per_day', 'Doel: verhuurde uren per dag')}${num('goals', 'ultimate_hours_per_day', 'Ultiem doel: uren per dag')}${num('goals', 'open_days_per_month', 'Verhuurdagen per maand')}${num('goals', 'open_days_per_week', 'Verhuurdagen per week')}</div>
         <p class="muted tiny" style="margin:0">Alles wordt vergeleken met de omzet excl. btw. Te zien bovenaan het Overzicht.</p><button class="btn btn-gold btn-sm">Doelen opslaan</button></form>

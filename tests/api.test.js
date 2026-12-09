@@ -383,10 +383,10 @@ test('admin: overview, settings change applies to prices', async () => {
   assert.ok(r.body.total_bookings > 0);
   // goals on revenue excl. VAT: €2.500 / €4.400 per month, 6 h and 10 h/day × €33,06 × 30 days (open 24/7); weeks = month × 12/52 or × 7 days
   const gl = r.body.goals;
-  assert.deepEqual(gl.steps.map((m) => m.month_cents), [250000, 324200, 535700, 595080, 991800]);
-  assert.deepEqual(gl.steps.map((m) => m.week_cents), [57692, 74815, 123623, 138852, 231420]);
+  assert.deepEqual(gl.steps.map((m) => m.month_cents), [324200, 535700, 595080, 991800]);
+  assert.deepEqual(gl.steps.map((m) => m.week_cents), [74815, 123623, 138852, 231420]);
   const cw = gl.weeks[gl.weeks.length - 1];
-  assert.ok(cw.current && cw.rating.key && cw.reached.length === 5);
+  assert.ok(cw.current && cw.rating.key && cw.reached.length === 4);
   assert.ok(gl.months[gl.months.length - 1].current);
   assert.equal((await admin('PUT', '/api/admin/settings/goals', { loan_cents: -1 })).status, 400);
   r = await admin('PUT', '/api/admin/settings/pricing', { hourly_price_cents: 5000, vat_rate_bp: 2100 });
@@ -695,7 +695,7 @@ test('earnings: a company package counts at its full price excl. VAT per month; 
   assert.equal(ours, v.totals.company.net_cents);
   // a future month already counts everything that is booked or planned
   assert.ok(v.totals.net_cents >= v.totals.company.net_cents && v.totals.company.net_cents > 0);
-  assert.equal(v.steps.length, 5);
+  assert.equal(v.steps.length, 4);
   // day and week views
   assert.equal((await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.days.length, 7);
   const wk = (await admin('GET', `/api/admin/earnings?kind=week&date=${next}`)).body.occupancy;
