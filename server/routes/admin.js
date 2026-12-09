@@ -99,7 +99,7 @@ function rentedHours(from, to) {
     .reduce((h, x) => h + (x.end_at - x.start_at) / 3600000, 0);
 }
 const RATINGS = [
-  ['ultimate', 'excellent', 'Uitstekend'], ['target', 'good', 'Goed'], ['salary', 'pay', 'Loon verdiend'],
+  ['ultimate', 'excellent', 'Uitstekend'], ['target', 'good', 'Goed'], ['salary', 'pay', 'Loon verdiend'], ['loan', 'loan', 'Lening gedekt'],
   ['base', 'breakeven', 'Break-even'], ['bad', 'below', 'Onder break-even'],
 ];
 function goalSteps() {
@@ -108,8 +108,10 @@ function goalSteps() {
   const exVat = Math.round(pr.hourly_price_cents * 10000 / (10000 + pr.vat_rate_bp));
   const wk = (m) => Math.round((m * 12) / 52);
   const steps = [
-    { key: 'base', label: 'Break-even', sub: 'vaste kosten gedekt', month_cents: g.costs_base_cents, week_cents: wk(g.costs_base_cents) },
-    { key: 'salary', label: 'Kosten + loon', sub: 'loon voor jezelf', salary_cents: g.own_salary_cents, month_cents: g.costs_salary_cents, week_cents: wk(g.costs_salary_cents) },
+    // costs in the order they must be earned: operating costs (break-even), then the loan, then the owner's pay
+    { key: 'base', label: 'Break-even', sub: 'werkingskosten gedekt', month_cents: g.costs_base_cents, week_cents: wk(g.costs_base_cents) },
+    { key: 'loan', label: '+ Lening', sub: 'lening erbij', salary_cents: g.loan_cents || 0, month_cents: g.costs_base_cents + (g.loan_cents || 0), week_cents: wk(g.costs_base_cents + (g.loan_cents || 0)) },
+    { key: 'salary', label: '+ Loon', sub: 'loon voor jezelf erbij', salary_cents: g.own_salary_cents, month_cents: g.costs_salary_cents, week_cents: wk(g.costs_salary_cents) },
     { key: 'target', label: `${g.target_hours_per_day} uur per dag`, sub: 'goede maand', month_cents: g.target_hours_per_day * exVat * g.open_days_per_month, week_cents: g.target_hours_per_day * exVat * g.open_days_per_week },
     { key: 'ultimate', label: `${g.ultimate_hours_per_day} uur per dag`, sub: 'uitstekende maand', month_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_month, week_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_week },
   ];

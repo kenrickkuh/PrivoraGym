@@ -63,9 +63,11 @@ const DEFAULTS = {
   },
   goals: {
     // Owner's targets (financial plan), measured on revenue EXCLUDING VAT. Income tax is not part of it.
-    costs_base_cents: 250000,     // fixed monthly costs: break-even
-    costs_salary_cents: 440000,   // costs + own pay
-    own_salary_cents: 150000,     // own pay included in the step above (shown as label)
+    // monthly costs, in the order they must be earned: operating costs first, then the loan, then the owner's pay
+    costs_base_cents: 250000,     // operating costs PRIVORA: break-even
+    loan_cents: 74200,            // loan repayment (€70,000 over 10 years at 5%)
+    own_salary_cents: 211500,     // owner's pay (cost for the company)
+    costs_salary_cents: 535700,   // computed: operating costs + loan + pay
     bad_month_cents: 150000,      // below this a month counts as a bad month
     target_hours_per_day: 6,      // goal: 6 rented hours a day
     ultimate_hours_per_day: 10,   // ultimate goal: 10 rented hours a day
@@ -175,8 +177,9 @@ function validate(key, v) {
       break;
     case 'goals':
       o.costs_base_cents = int(o.costs_base_cents, 0, 100000000, 'Monthly costs');
-      o.costs_salary_cents = int(o.costs_salary_cents, o.costs_base_cents, 100000000, 'Monthly costs including salary');
+      o.loan_cents = int(o.loan_cents ?? 0, 0, 100000000, 'Loan repayment');
       o.own_salary_cents = int(o.own_salary_cents, 0, 100000000, 'Own salary');
+      o.costs_salary_cents = o.costs_base_cents + o.loan_cents + o.own_salary_cents;
       o.bad_month_cents = int(o.bad_month_cents, 0, o.costs_base_cents, 'Bad month threshold');
       o.target_hours_per_day = int(o.target_hours_per_day, 1, 24, 'Goal (hours per day)');
       o.ultimate_hours_per_day = int(o.ultimate_hours_per_day, o.target_hours_per_day, 24, 'Ultimate goal (hours per day)');
@@ -221,6 +224,16 @@ function ensureDefaults() {
       run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(g), Date.now(), 'goals');
     }
     run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_goal_days_247', '1', Date.now());
+  }
+  // one-time: the owner's cost plan — operating costs €2,500, loan €742, own pay €2,115 a month
+  if (!get("SELECT 1 FROM settings WHERE key = '_migration_costs_loan'")) {
+    const row = get("SELECT value FROM settings WHERE key = 'goals'");
+    if (row) {
+      const g = JSON.parse(row.value);
+      Object.assign(g, { costs_base_cents: 250000, loan_cents: 74200, own_salary_cents: 211500, costs_salary_cents: 535700 });
+      run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(g), Date.now(), 'goals');
+    }
+    run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_costs_loan', '1', Date.now());
   }
   // one-time: the club is in Hasselt and the contact address is info@privora.com (only replaces the old defaults)
   if (!get("SELECT 1 FROM settings WHERE key = '_migration_hasselt'")) {
