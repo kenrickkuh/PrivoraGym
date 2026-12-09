@@ -100,7 +100,7 @@ Per month, quarter or year (browse with the arrows), on one basis: bookings on t
 - **Omzet per soort**, **Geld binnen en buiten**, the wallet movements (opening balance → closing balance) and open company invoices.
 - **Verkoopdagboek**: every sale and credit note, filterable, with a CSV export (semicolon separated, decimal comma: opens directly in Excel) — `GET /api/admin/accounting?kind=month|quarter|year&date=YYYY-MM-DD[&format=csv]`.
 
-The overview's **Binnengekomen & btw** panel (at the top; per day, week, month, quarter or year) shows the same figures, with the number of bookings, hours rented and the packages invoiced.
+The overview's **Binnengekomen & btw** panel (at the top; per day, week, month, quarter or year) shows the same bookings, with the number of bookings, hours rented and the packages. Company invoices are placed differently there, to give a real picture of each month: an invoice counts in the month that holds the middle of its billing period (the month it mostly covers), so a company counts exactly once a month, even when its next invoice was already made in advance (14 days before). Finance keeps the invoice date, as the VAT return requires.
 
 ## Company payments (admin overview)
 

@@ -270,10 +270,10 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
     </div>
     <div class="table-wrap inc-table" style="border:0"><table class="table"><thead><tr><th></th><th class="r">Incl. btw</th><th class="r">Btw</th><th class="r">Excl. btw</th></tr></thead><tbody>
       ${row('Individueel', `${x.individual.bookings} ${x.individual.bookings === 1 ? 'boeking' : 'boekingen'} · ${nlNum(x.individual.hours)} u verhuurd${x.individual.bookings ? ` · gemiddeld ${eur(Math.round(x.individual.gross_cents / x.individual.bookings))} per boeking` : ''}`, x.individual)}
-      ${row('Bedrijven', `${coLine(x.corporate)} · ${nlNum(x.corporate.hours)} u vaste uren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
+      ${row('Bedrijven', `${coLine(x.corporate)} · ${nlNum(Math.round(x.corporate.hours * 10) / 10)} u pakketuren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
       ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
     </tbody></table></div>
-    <p class="muted tiny" style="margin:10px 0 0">Dezelfde cijfers als in Financiën: boekingen op de dag van betaling, bedrijfspakketten op de factuurdatum, terugbetalingen eraf. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
+    <p class="muted tiny" style="margin:10px 0 0">Boekingen op de dag van betaling, terugbetalingen eraf. Een bedrijf telt één keer per maand: met de factuur waarvan de periode vooral in die maand valt (ook als de volgende factuur al vooraf gemaakt is). In Financiën staan facturen op hun factuurdatum, zoals de btw-aangifte vraagt. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
   el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
   el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
 }

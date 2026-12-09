@@ -579,11 +579,19 @@ test('income overview: individual + companies = total, VAT split per period', as
   }
   const cur = o.income.months[o.income.months.length - 1];
   assert.equal(cur.current, true);
-  // the overview shows the same figures as Finance (sales journal of the month)
+  // individual bookings: the same figures as Finance (sales journal of the month)
   const acc = (await admin('GET', `/api/admin/accounting?kind=month&date=${util.localDate(Date.now())}`)).body;
-  assert.equal(cur.total.net_cents, acc.total.net_cents);
-  assert.equal(cur.total.vat_cents, acc.vat_payable_cents);
+  assert.equal(cur.individual.net_cents, acc.by.private.net_cents + acc.by.credit.net_cents);
   assert.ok(o.income.years[1].total.gross_cents >= cur.total.gross_cents);
+  // a company counts once a month, also when its next invoice was already made in advance
+  const pk = (await admin('GET', '/api/admin/corporate/packages')).body.packages;
+  const id = (await admin('POST', '/api/admin/corporate/accounts', { name: 'Once BV', billing_email: 'b@once.example', package_id: pk[0].id })).body.id;
+  assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/renew`)).status, 200);
+  assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/renew`)).status, 200);
+  const o2 = (await admin('GET', '/api/admin/overview')).body;
+  for (const m of o2.income.months) for (const c of m.corporate.companies) assert.ok(c.invoices <= 1, `${m.label} ${c.name} ${c.invoices}`);
+  const months = o2.income.months.filter((m) => m.corporate.companies.some((c) => c.name === 'Once BV'));
+  assert.ok(months.length >= 1);
 });
 
 test('company door code: set by the owner, opens only during the company fixed hours', async () => {
