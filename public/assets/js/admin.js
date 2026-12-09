@@ -141,19 +141,19 @@ function occBar(v) {
   const O = v.occupancy; if (!O || !O.open_hours) return '';
   const st = (k) => O.steps.find((x) => x.key === k);
   const be = st('base'); const goal = st('target'); const top = st('ultimate');
-  const state = occState(O.pct, be.pct, goal.pct);
+  const state = O.net_cents < be.cents ? 'bad' : O.net_cents < goal.cents * 0.95 ? 'below' : O.net_cents <= goal.cents * 1.05 ? 'on' : 'over';
   const max = Math.max(top.pct * 1.12, O.pct * 1.06, 1);
   const x = (p) => `${Math.min(100, (p / max) * 100)}%`;
-  const ofGoal = goal.pct ? Math.round((O.pct / goal.pct) * 100) : 0;
+  const ofGoal = goal.cents ? Math.round((O.net_cents / goal.cents) * 100) : 0;
   const diffH = Math.round((O.booked_hours - goal.hours) * 10) / 10;
   const msg = state === 'bad' ? `Nog ${nlNum(Math.round((be.hours - O.booked_hours) * 10) / 10)} u om uit de kosten te geraken`
     : state === 'below' ? `Uit de kosten · nog ${nlNum(-diffH)} u tot je doel`
     : state === 'on' ? 'Precies op koers' : `${nlNum(diffH)} u meer dan je doel`;
   const perDay = O.open_hours / v.days.length;
   const cells = v.kind === 'day' ? '' : `<div class="occ2-days">${v.days.map((d) => {
-    const h = d.private_hours + d.company_hours; const p = perDay ? (h / perDay) * 100 : 0; const s = d.future && !h ? 'none' : occState(p, be.pct, goal.pct);
-    return `<i class="occ2-c s-${s} ${d.future ? 'fut' : ''}" title="${fmt.day(dateNoon(d.date))} · ${nlNum(h)} u · ${nlNum(Math.round(p * 10) / 10)}% · ${s === 'none' ? 'nog niets geboekt' : OCC_STATE[s][1]}"><b>${Number(d.date.slice(8))}</b></i>`;
-  }).join('')}</div><div class="occ2-legend">${['bad', 'below', 'on', 'over'].map((k) => `<span><i class="occ2-c s-${k}"></i>${OCC_STATE[k][1]}</span>`).join('')}<span class="muted">per dag · lichter = nog te komen, grijs = nog niets geboekt</span></div>`;
+    const h = Math.round((d.private_hours + d.company_hours) * 10) / 10; const p = perDay ? (h / perDay) * 100 : 0; const s = d.future && !d.private_hours ? 'none' : d.state;
+    return `<i class="occ2-c s-${s} ${d.future ? 'fut' : ''}" title="${fmt.day(dateNoon(d.date))} · ${eur(d.net_cents)} excl. btw · ${nlNum(h)} u · ${nlNum(Math.round(p * 10) / 10)}% · ${s === 'none' ? 'nog niets geboekt' : OCC_STATE[s][1]}"><b>${Number(d.date.slice(8))}</b></i>`;
+  }).join('')}</div><div class="occ2-legend">${['bad', 'below', 'on', 'over'].map((k) => `<span><i class="occ2-c s-${k}"></i>${OCC_STATE[k][1]}</span>`).join('')}<span class="muted">per dag · lichter = nog te komen, grijs = nog geen privéboeking</span></div>`;
   return `<div class="occ2 s-${state}">
     <div class="occ2-top">
       <div><div class="muted tiny eyebrow">Bezetting</div><div class="display occ2-big">${nlNum(O.pct)}<small>%</small></div><div class="muted tiny">${nlNum(O.booked_hours)} u van ${nlNum(O.open_hours)} u open</div></div>
@@ -184,8 +184,8 @@ function drawEarnings(v) {
       <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${v.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="eg-tiles">
       <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privéboekingen</div><div class="display">${eur(P.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours)} u geboekt · btw ${eur(P.vat_cents)}</div></div>
-      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${C.companies || 0} ${C.companies === 1 ? 'pakket' : 'pakketten'} · ${nlNum(C.hours)} u vaste uren · btw ${eur(C.vat_cents)}</div></div>
-      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours + C.hours)} u geboekt en ingepland · btw apart: ${eur(T.vat_cents)}</div></div>
+      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${C.companies || 0} ${C.companies === 1 ? 'pakket' : 'pakketten'} · ${nlNum(Math.round(C.hours * 10) / 10)} u${C.unplanned_hours ? ` (${nlNum(Math.round(C.unplanned_hours * 10) / 10)} u nog in te plannen)` : ' ingepland'} · btw ${eur(C.vat_cents)}</div></div>
+      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(Math.round((P.hours + C.hours) * 10) / 10)} u geboekt en verkocht · btw apart: ${eur(T.vat_cents)}</div></div>
     </div>
     <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
       <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}` : 'alle doelen behaald'}</span></div>

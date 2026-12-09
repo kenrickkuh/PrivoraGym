@@ -130,20 +130,23 @@ function rate(value, steps, bad, unit) {
  */
 function companyPackages(from, to) {
   const vatBp = S.getSetting('pricing').vat_rate_bp;
-  const accs = all(`SELECT a.id, a.status, a.created_at, a.current_period_end, p.monthly_price_cents c,
+  const planned = new Set(all('SELECT DISTINCT corporate_account_id id FROM recurring_blocks WHERE active=1 AND corporate_account_id IS NOT NULL').map((x) => x.id));
+  const accs = all(`SELECT a.id, a.status, a.created_at, a.current_period_end, p.monthly_price_cents c, p.hours_per_week hw,
       (SELECT MIN(period_start) FROM corporate_invoices i WHERE i.corporate_account_id=a.id) first_start
     FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id`).map((a) => ({
     ...a, ...vatSplit(a.c, vatBp), start: localDate(Math.min(a.created_at, a.first_start || a.created_at)), end: a.status === 'cancelled' ? localDate(a.current_period_end) : null,
   }));
-  let net = 0; let vat = 0; const seen = new Set();
+  let net = 0; let vat = 0; let unplanned = 0; const seen = new Set();
   for (let d = localDate(from); localToUtc(d, 0) < to; d = addDays(d, 1)) {
     const y = +d.slice(0, 4); const m = +d.slice(5, 7); const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
     for (const a of accs) {
       if (d < a.start || (a.end && d >= a.end)) continue;
       net += a.net / dim; vat += a.vat / dim; seen.add(a.id);
+      // a package without a weekly plan yet: its hours (hours per week × 4 a month) are sold all the same, so they count
+      if (!planned.has(a.id)) unplanned += (a.hw * 4) / dim;
     }
   }
-  return { net_cents: Math.round(net), vat_cents: Math.round(vat), companies: seen.size };
+  return { net_cents: Math.round(net), vat_cents: Math.round(vat), companies: seen.size, unplanned_hours: Math.round(unplanned * 100) / 100 };
 }
 /** Fixed company hours in the period (from the planning). */
 function companyHours(from, to) {
@@ -163,7 +166,9 @@ function privateBySession(from, to) {
 function earnings(from, to) {
   const priv = privateBySession(from, to);
   const pk = companyPackages(from, to);
-  const company = { net_cents: pk.net_cents, vat_cents: pk.vat_cents, hours: companyHours(from, to), companies: pk.companies };
+  const plannedH = companyHours(from, to);
+  const company = { net_cents: pk.net_cents, vat_cents: pk.vat_cents, planned_hours: plannedH, unplanned_hours: pk.unplanned_hours,
+    hours: Math.round((plannedH + pk.unplanned_hours) * 100) / 100, companies: pk.companies };
   company.gross_cents = company.net_cents + company.vat_cents;
   return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents };
 }
@@ -178,7 +183,7 @@ function earningsView(kind, date, now = Date.now()) {
   for (let d = fromD; d < toD; d = addDays(d, 1)) {
     const e = earnings(localToUtc(d, 0), localToUtc(addDays(d, 1), 0));
     days.push({ date: d, private_net_cents: e.private.net_cents, company_net_cents: e.company.net_cents,
-      private_hours: e.private.hours, company_hours: e.company.hours, future: localToUtc(d, 0) > now });
+      private_hours: e.private.hours, company_hours: e.company.hours, future: localToUtc(d, 0) > now, net_cents: e.net_cents });
   }
   const totals = earnings(localToUtc(fromD, 0), localToUtc(toD, 0));
   // per-day package shares are rounded: put the rounding difference on the last day, so the days add up to the total
@@ -191,9 +196,20 @@ function earningsView(kind, date, now = Date.now()) {
   for (let d = fromD; d < toD; d = addDays(d, 1)) open_hours += B.daySlots(d).reduce((t, x) => t + (x.end_at - x.start_at) / 3600000, 0);
   const booked_hours = Math.round((totals.private.hours + totals.company.hours) * 100) / 100;
   const pct = (h) => (open_hours ? Math.round((h / open_hours) * 1000) / 10 : 0);
+  // A step's mark on the bar = the hours at which the revenue reaches that step: what is booked now, plus the money
+  // still missing ÷ the private hourly price (or minus the surplus). Revenue includes the company packages, so the bar,
+  // its marks and the status always agree with the euro figures above.
+  const need = (cents) => Math.max(0, booked_hours + (exVat ? (cents - totals.net_cents) / exVat : 0));
   const occupancy = { open_hours, booked_hours, private_hours: totals.private.hours, company_hours: totals.company.hours, pct: pct(booked_hours),
-    price_ex_vat_cents: exVat,
-    steps: steps.map((x) => { const need = exVat ? Math.round(x[per] * scale) / exVat : 0; return { key: x.key, label: x.label, hours: Math.round(need * 10) / 10, pct: pct(need) }; }) };
+    price_ex_vat_cents: exVat, net_cents: totals.net_cents,
+    steps: steps.map((x) => { const c = Math.round(x[per] * scale); const h = need(c); return { key: x.key, label: x.label, cents: c, hours: Math.round(h * 10) / 10, pct: pct(h) }; }) };
+  // per-day status, on money as well: the day's revenue against a day's share of each step (week step ÷ 7)
+  const dayStep = (k) => steps.find((x) => x.key === k).week_cents / g.open_days_per_week;
+  for (const d of days) {
+    const n = d.private_net_cents + d.company_net_cents; const be = dayStep('base'); const goal = dayStep('target');
+    d.state = n < be ? 'bad' : n < goal * 0.95 ? 'below' : n <= goal * 1.05 ? 'on' : 'over';
+    d.net_cents = n;
+  }
   return { kind, from: fromD, to: addDays(toD, -1), label, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals, occupancy,
     steps: steps.map((x) => ({ key: x.key, label: x.label, sub: x.sub, cents: Math.round(x[per] * scale) })),
     bad_cents: Math.round(bad[per] * scale) };
