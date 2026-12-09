@@ -412,12 +412,15 @@ async function renderWeek(date) {
     <div class="wk-main">
       <div class="wk-nav"><button class="icon-btn" id="wPrev" ${ws <= mondayOf(today) ? 'disabled' : ''} aria-label="Previous week">${icon('back', 16)}</button><div class="wk-title">${esc(lab)}</div><button class="icon-btn" id="wNext" ${addDays(ws, 7) > lastDay ? 'disabled' : ''} aria-label="Next week">${icon('chevron', 16)}</button></div>
       <div class="wk-legend"><span><i class="wk-c wk-free"></i>Private · free</span><span><i class="wk-c wk-open"></i>Open session · join</span><span><i class="wk-c wk-mine"></i>Your booking</span><span><i class="wk-c wk-taken"></i>Taken</span></div>
-      <p class="muted tiny wk-rule"><span>Tap the half hour you want to start. Minimum 1 hour, then per extra half hour.</span> <b class="gold">${eur(hp, { round: true })}</b> <span>per hour</span> · <b class="gold">${eur(hp / 2, { round: true })}</b> <span>per extra half hour</span></p>
+      <p class="muted tiny wk-rule"><span>Tap where you want to start: you select 1 hour, the minimum. Tap a later half hour to make it longer.</span> <b class="gold">${eur(hp, { round: true })}</b> <span>per hour</span> · <b class="gold">${eur(hp / 2, { round: true })}</b> <span>per extra half hour</span></p>
       <div class="wk-scroll" id="wkScroll"><div class="wk-grid">
         <div class="wk-h wk-corner" style="grid-column:1;grid-row:1"></div>${w.days.map((d, di) => `<div class="wk-h ${d.date === today ? 'today' : ''}" style="grid-column:${di + 2};grid-row:1"><span>${esc(fmt.weekday(dateNoon(d.date)))}</span><b>${fmt.dom(dateNoon(d.date))}</b>${openByDay[d.date] ? `<em title="Open sessions">${openByDay[d.date].length} open</em>` : '<em></em>'}</div>`).join('')}
         ${times.map((t) => `<div class="wk-t ${t.endsWith(':00') ? 'hr' : 'half'}" data-t="${t}" style="grid-column:1;grid-row:${rowOf[t]}">${t}</div>`).join('')}
         ${cells.join('')}
       </div></div>
+      <div class="wk-selbar hidden" id="wkSel"><div class="grow"><div id="wkSelWhen"></div><div class="tiny muted">Tap a later half hour to make it longer · minimum 1 hour</div></div>
+        <button class="icon-btn" id="wkLess" aria-label="Half an hour shorter">−</button><button class="icon-btn" id="wkMore" aria-label="Half an hour longer">+</button>
+        <b class="wk-selprice" id="wkSelPrice"></b><button class="btn btn-gold btn-sm" id="wkBook">Book</button><button class="btn btn-text btn-sm" id="wkClear">Clear</button></div>
     </div>
     <aside class="wk-side">
       <div class="wk-side-head"><span class="eyebrow">Open sessions</span><a class="small gold" href="#/book?mode=open">All</a></div>
@@ -430,9 +433,49 @@ async function renderWeek(date) {
     </aside></div>`;
   $('#wPrev').onclick = () => go(`/book?mode=week&week=${addDays(ws, -7)}`);
   $('#wNext').onclick = () => go(`/book?mode=week&week=${addDays(ws, 7)}`);
+  // Selecting time: a tap on a free half hour selects 1 hour (the minimum) from there; tapping a later half hour on the
+  // same day stretches it to that half hour (per half hour, up to what is free); the bar below books the selection.
+  const HALF = 30 * 60000;
+  const sel = { date: null, start: null, minutes: 0 };
+  const cellOf = (d, t) => d.halves.find((s) => s.start_at === t);
+  const maxFrom = (d, t) => cellOf(d, t)?.max_minutes || 0;
+  const paint = () => {
+    body.querySelectorAll('.wk-c.wk-sel').forEach((x) => x.classList.remove('wk-sel', 'wk-sel-first', 'wk-sel-last'));
+    const bar = $('#wkSel');
+    if (!sel.start) { bar.classList.add('hidden'); return; }
+    const end = sel.start + sel.minutes * 60000;
+    for (let t = sel.start; t < end; t += HALF) {
+      const c = body.querySelector(`.wk-c[data-date="${sel.date}"][data-start="${t}"]`);
+      if (c) c.classList.add('wk-sel', ...(t === sel.start ? ['wk-sel-first'] : []), ...(t + HALF === end ? ['wk-sel-last'] : []));
+    }
+    const d = w.days.find((x) => x.date === sel.date); const max = maxFrom(d, sel.start);
+    const hp = d.hour_price_cents ?? state.cfg?.hourly_price_cents ?? 4000;
+    $('#wkSelWhen').innerHTML = `<b>${esc(fmt.dayShort(dateNoon(sel.date)))}</b> · ${fmt.time(sel.start)} – ${fmt.time(end)} · <span>${durLabel(sel.minutes)}</span>`;
+    $('#wkSelPrice').textContent = eur(Math.round(hp * sel.minutes / 60));
+    $('#wkLess').disabled = sel.minutes <= (state.cfg?.duration_minutes || 60);
+    $('#wkMore').disabled = sel.minutes + 30 > max;
+    bar.classList.remove('hidden');
+  };
   body.querySelectorAll('.wk-c[data-start]').forEach((el) => el.onclick = () => {
     const d = w.days.find((x) => x.date === el.dataset.date); bookState.date = d.date; bookState.slots = d.halves;
-    onSlot(d.halves.find((s) => String(s.start_at) === el.dataset.start));
+    const t = Number(el.dataset.start); const s = cellOf(d, t);
+    if (!s || s.status !== 'available') { onSlot(s); return; } // open session or own booking
+    const minM = state.cfg?.duration_minutes || 60;
+    if (sel.start && sel.date === d.date && t === sel.start) { sel.start = null; paint(); return; } // tap the start again: clear
+    if (sel.start && sel.date === d.date && t > sel.start && (t + HALF - sel.start) / 60000 <= maxFrom(d, sel.start)) {
+      sel.minutes = Math.max(minM, (t + HALF - sel.start) / 60000); // stretch to this half hour (never under 1 h)
+    } else { sel.date = d.date; sel.start = t; sel.minutes = minM; }
+    paint();
+  });
+  $('#wkLess').onclick = () => { sel.minutes -= 30; paint(); };
+  $('#wkMore').onclick = () => { sel.minutes += 30; paint(); };
+  $('#wkClear').onclick = () => { sel.start = null; paint(); };
+  $('#wkBook').onclick = () => { const d = w.days.find((x) => x.date === sel.date); openCreateSheet(cellOf(d, sel.start), sel.minutes); };
+  // hover: show the minimum hour that a tap would select
+  body.querySelectorAll('.wk-c.wk-free').forEach((el) => {
+    const nx = () => body.querySelector(`.wk-c[data-date="${el.dataset.date}"][data-start="${Number(el.dataset.start) + HALF}"]`);
+    el.onmouseenter = () => { if (!sel.start) { el.classList.add('wk-hov'); nx()?.classList.add('wk-hov'); } };
+    el.onmouseleave = () => { el.classList.remove('wk-hov'); nx()?.classList.remove('wk-hov'); };
   });
   bindJoinButtons(body);
   // scroll to the current hour (this week) or the morning

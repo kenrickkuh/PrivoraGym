@@ -225,3 +225,18 @@
 .dur-pick { display: flex; flex-wrap: wrap; gap: 8px; }
 .dur-pick .chip { height: auto; display: grid; gap: 2px; justify-items: center; padding: 8px 14px; min-width: 64px; }
 .dur-pick .chip b { font-weight: 500; } .dur-pick .chip span { font-size: 11px; opacity: .75; }
+
+/* selection: at least 1 hour, per half hour longer */
+.wk-c.wk-hov { border-style: solid; border-color: rgba(197,164,90,.7); background: rgba(197,164,90,.08); }
+.wk-c.wk-sel { background: rgba(197,164,90,.32) !important; border: 1px solid var(--gold) !important; color: var(--text); }
+.wk-c.wk-sel:not(.wk-sel-last) { border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
+.wk-c.wk-sel:not(.wk-sel-first) { border-top-left-radius: 2px; border-top-right-radius: 2px; }
+.wk-c.wk-sel .wk-hv { display: inline; }
+.wk-selbar { position: sticky; bottom: 12px; z-index: 5; margin-top: 10px; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 16px; border: 1px solid var(--gold); background: #15130e; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+.wk-selbar .icon-btn { font-size: 18px; width: 34px; height: 34px; }
+.wk-selbar .icon-btn[disabled] { opacity: .3; }
+.wk-selprice { font-size: 18px; font-weight: 500; color: var(--gold-2); font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .wk-selbar { position: fixed; left: 10px; right: 10px; bottom: 76px; flex-wrap: wrap; gap: 8px; } .wk-selbar .grow { flex-basis: 100%; } }
+.wk-c.wk-sel { position: relative; z-index: 1; margin-top: 0; }
+.wk-c.wk-sel:not(.wk-sel-last) { margin-bottom: -4px; border-bottom-color: transparent !important; }
+.wk-c.wk-sel:not(.wk-sel-first) { border-top-color: transparent !important; }
