@@ -658,6 +658,7 @@ export default {
   "Popular booking times · {0} days": "Populaire boekingsuren · {0} dagen",
   "Positive = credit, negative = debit. Logged in the audit trail.": "Positief = bijschrijven, negatief = afschrijven. Wordt gelogd in de audittrail.",
   "prepaid": "vooruitbetaald",
+  "prepaid by customers": "vooruitbetaald door klanten",
   "prepaid by customers · top-ups this month {0}": "vooruitbetaald door klanten · opwaarderingen deze maand {0}",
   "Prepaid wallet: book in one tap, refunds back instantly": "Vooraf opgeladen wallet: boeken met één tik, terugbetalingen meteen terug",
   "Previous week": "Vorige week",

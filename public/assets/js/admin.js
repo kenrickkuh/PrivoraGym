@@ -39,108 +39,19 @@ function miniTrack(value, steps, unit) {
   const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
   return `<div class="mini-track"><i style="width:${pos(value)}"></i>${steps.map((x) => `<span style="left:${pos(x[unit])}" class="${value >= x[unit] ? 'hit' : ''}"></span>`).join('')}</div>`;
 }
-function goalsPanel(G) {
+/** Previous weeks and months with their rating; a click opens that period in "Waar sta je". */
+function historyPanel(G) {
   return `<div class="card goals" style="margin-bottom:16px" id="goals">
-    <div class="card-head"><span class="panel-title">Omzet &amp; doelen <span class="muted" style="letter-spacing:.08em">· excl. btw</span></span><a href="#/settings" class="small gold">Doelen instellen</a></div>
-    <div id="goalWeek"></div>
-    <div class="goals-hist">
-      <div><div class="goals-eyebrow">Weken</div><div class="hist-list" id="weekList">${G.weeks.slice().reverse().map((w) => {
-        const i = G.weeks.indexOf(w);
-        return `<button class="hist-row" data-w="${i}"><span class="hist-when">${w.current ? 'Deze week' : range(w)}</span>${miniTrack(w.net_cents, G.steps, 'week_cents')}<span class="hist-amt">${e0(w.net_cents)}</span>${ratingB(w.rating, w.current)}</button>`;
-      }).join('')}</div></div>
-      <div><div class="goals-eyebrow">Maanden</div><div class="hist-list" id="monthList">${G.months.slice().reverse().map((m) => `<button class="hist-row" data-m="${G.months.indexOf(m)}"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</button>`).join('')}</div>
+    <div class="card-head"><span class="panel-title">Vorige weken &amp; maanden <span class="muted" style="letter-spacing:.08em">· excl. btw</span></span><a href="#/settings" class="small gold">Doelen instellen</a></div>
+    <div class="goals-hist" style="margin-top:4px">
+      <div><div class="goals-eyebrow">Weken</div><div class="hist-list" id="weekList">${G.weeks.slice().reverse().map((w) => `<button class="hist-row" data-kind="week" data-date="${w.start}"><span class="hist-when">${w.current ? 'Deze week' : range(w)}</span>${miniTrack(w.net_cents, G.steps, 'week_cents')}<span class="hist-amt">${e0(w.net_cents)}</span>${ratingB(w.rating, w.current)}</button>`).join('')}</div></div>
+      <div><div class="goals-eyebrow">Maanden</div><div class="hist-list" id="monthList">${G.months.slice().reverse().map((m) => `<button class="hist-row" data-kind="month" data-date="${m.start}"><span class="hist-when"><span style="text-transform:capitalize">${monthName(m)}</span></span>${miniTrack(m.net_cents, G.steps, 'month_cents')}<span class="hist-amt">${e0(m.net_cents)}</span>${ratingB(m.rating, m.current)}</button>`).join('')}</div>
         <div class="rt-legend">
           ${[['excellent', 'Uitstekend', `≥ ${G.steps[3].label}`], ['good', 'Goed', `≥ ${G.steps[2].label}`], ['pay', 'Loon verdiend', `≥ ${e0(G.steps[1].month_cents)}`], ['breakeven', 'Break-even', `≥ ${e0(G.steps[0].month_cents)}`], ['below', 'Onder break-even', `≥ ${e0(G.bad.month_cents)}`], ['bad', 'Slecht', `< ${e0(G.bad.month_cents)}`]].map(([k, l, t]) => `<div><span class="rt ${RATING_CLS[k]}">${l}</span><span class="muted tiny">${t} per maand</span></div>`).join('')}
         </div></div>
     </div>
-    <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Een bedrijf telt elke maand voor zijn volle pakketprijs. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
+    <p class="muted tiny" style="margin:14px 0 0">Klik op een week of maand om ze bovenaan in <b>Waar sta je</b> te openen.</p>
   </div>`;
-}
-let goalKind = 'week'; let goalSched = null;
-/** Detail of one week or one month: amount, rating, the four steps on a track, achieved / not achieved per step. */
-function drawGoalPeriod(G, kind, i) {
-  const el = $('#goalWeek'); if (!el) return;
-  goalKind = kind;
-  const list = kind === 'week' ? G.weeks : G.months; const unit = kind === 'week' ? 'week_cents' : 'month_cents';
-  const per = kind === 'week' ? 'per week' : 'per maand';
-  const w = list[i]; const S = G.steps; const top = S[S.length - 1][unit];
-  const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
-  const v = w.net_cents; const next = S.find((x) => v < x[unit]);
-  const title = kind === 'week' ? range(w) : `<span style="text-transform:capitalize">${monthName(w)}</span>`;
-  const label = w.current ? (kind === 'week' ? 'Deze week' : 'Deze maand') : (kind === 'week' ? 'Week' : 'Maand');
-  const thisPer = kind === 'week' ? 'deze week' : 'deze maand';
-  // hours: a step in hours per open day, and what is still missing spread over the days left
-  const hp = G.price_ex_vat_cents || 1; const openDays = kind === 'week' ? G.settings.open_days_per_week : G.settings.open_days_per_month;
-  const h1 = (n) => nlNum(Math.round(n * 10) / 10);
-  const perDay = (x) => x[unit] / hp / openDays;
-  const left = w.days_left || 0;
-  const extra = (x) => { const miss = Math.max(0, x[unit] - v) / hp; return { hours: miss, day: left ? miss / left : 0 }; };
-  // On schedule? Per step: the hours per day it asks, what the days before today should have brought, what they did
-  // bring (revenue ÷ price excl. VAT, packages included), and so what is still to book today, backlog included.
-  const SC = w.schedule;
-  const sched = (x) => {
-    if (!SC) return null;
-    const T = perDay(x); const cap = x[unit] / hp;
-    const doneBefore = SC.before_cents / hp; const doneToday = SC.today_cents / hp;
-    const planBefore = Math.min(cap, T * SC.days_before); const planToday = Math.min(cap, T * (SC.days_before + 1));
-    return { x, T, doneToday, back: planBefore - doneBefore, todayNeed: Math.max(0, planToday - doneBefore - doneToday),
-      planToday, doneTotal: doneBefore + doneToday, periodLeft: Math.max(0, x[unit] - v) / hp };
-  };
-  const schedStep = () => S.find((x) => x.key === goalSched) || next || S[S.length - 1];
-  const schedBox = (r) => `<div class="goals-next sched">
-      <div class="row between" style="gap:8px;flex-wrap:wrap"><span>Op schema voor <b>${r.x.label}</b></span>
-        <span class="sched-pick">${S.map((x) => `<button type="button" data-sk="${x.key}" class="${x.key === r.x.key ? 'on' : ''}">${x.key === 'base' ? 'Break-even' : x.key === 'salary' ? 'Loon' : x.label.replace(' uur per dag', ' u')}</button>`).join('')}</span></div>
-      <div class="sched-rows">
-        <div><span>Doel per dag</span><b>${h1(r.T)} u</b></div>
-        <div><span>Vorige dagen ${thisPer}</span><b class="${r.back > 0.05 ? 'neg' : 'pos'}">${r.back > 0.05 ? `${h1(r.back)} u achter` : r.back < -0.05 ? `${h1(-r.back)} u voor` : 'op schema'}</b></div>
-        <div><span>Vandaag al geboekt</span><b>${h1(r.doneToday)} u</b></div>
-      </div>
-      <div class="sched-today">${r.todayNeed > 0.05 ? `Vandaag nog <b>${h1(r.todayNeed)} u</b> boeken om terug op schema te zitten` : `${icon('check', 14)} Vandaag op schema`}</div>
-      <div class="muted tiny">Schema t/m vandaag ${h1(r.planToday)} u · gehaald ${h1(r.doneTotal)} u · ${r.periodLeft > 0.05 ? `nog ${h1(r.periodLeft)} u bij te verkopen ${thisPer} (${e0(r.x[unit] - v)})` : `doel ${thisPer} al verkocht`}</div>
-    </div>`;
-  const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}${x.key === 'base' || x.key === 'salary' ? ` · ${h1(perDay(x))} u/dag` : ''}</span></div>`;
-  el.innerHTML = `<div class="period-toggle" role="tablist"><button data-k="week" class="${kind === 'week' ? 'on' : ''}">Week</button><button data-k="month" class="${kind === 'month' ? 'on' : ''}">Maand</button></div>
-    <div class="goals-top">
-    <div class="goals-now">
-      <div class="week-nav"><button class="icon-btn" id="wPrev" ${i === 0 ? 'disabled' : ''} aria-label="Vorige">${icon('back', 16)}</button>
-        <div><div class="goals-eyebrow">${label}</div><div class="week-range">${title}</div></div>
-        <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
-      <div class="goals-big"><span class="display">${e0(v)}</span>${ratingB(w.rating, w.current)}</div>
-      <div class="muted small">omzet excl. btw · ${e0(w.gross_cents)} incl. btw · ${nlNum(w.hours)} u verhuurd</div>
-      ${w.current && w.schedule ? schedBox(sched(schedStep())) : ''}
-    </div>
-    <div class="goals-scale">
-      <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map(lbl).join('')}</div>
-      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${(() => {
-        // in the bar: where you are now as an average per day, and right after it what to aim for in the days left
-        const nowH = v / hp / openDays; const inside = v / top > 0.32;
-        const now = `${w.current ? 'Nu ' : ''}gemiddeld <b>${h1(nowH)} u/dag</b>`;
-        const e = next && w.current ? extra(next) : null;
-        const aim = e ? `→ streef naar <b>${h1(perDay(next))} u/dag</b> · nog <b>+${h1(e.day)} u/dag</b> de komende ${left} ${left === 1 ? 'dag' : 'dagen'}` : '';
-        // fill wide enough: "now" inside the gold, the aim right after it; otherwise both together right after the fill
-        return inside ? `<span class="gt-now in" style="right:calc(100% - ${pos(v)} + 10px)">${now}</span>${aim ? `<span class="gt-aim" style="left:calc(${pos(v)} + 10px);max-width:calc(100% - ${pos(v)} - 20px)">${aim}</span>` : ''}`
-          : `<span class="gt-aim" style="left:calc(${pos(v)} + 10px);max-width:calc(100% - ${pos(v)} - 20px)"><span class="gt-now-o">${now}</span>${aim ? ` ${aim}` : ''}</span>`;
-      })()}${S.map((x) => `<span class="mk ${v >= x[unit] ? 'hit' : ''}" style="left:${pos(x[unit])}"></span>`).join('')}</div>
-      <div class="goals-labels below">${S.filter((x, k) => k % 2 === 1).map(lbl).join('')}</div>
-      <div class="goals-axis"><span>€ 0</span><span>${per}, excl. btw</span></div>
-    </div></div>
-    <div class="goal-tiles">${S.map((x, k) => {
-      const ok = v >= x[unit]; const p = Math.min(1, v / x[unit]);
-      const other = kind === 'week' ? `${e0(x.month_cents)} per maand` : `${e0(x.week_cents)} per week`;
-      return `<div class="goal-tile ${ok ? 'ok' : w.current ? '' : 'miss'}">
-        <div class="row between"><span class="goal-name">${k + 1}. ${x.label}</span>${ok ? `<span class="badge badge-ok">${icon('check', 12)} Gehaald</span>` : w.current ? `<span class="muted tiny">${Math.round(p * 100)}%</span>` : '<span class="badge badge-err">Niet gehaald</span>'}</div>
-        <div class="goal-need"><b>${e0(x[unit])}</b> <span class="muted">${per}</span></div>
-        <div class="goal-hpd">${h1(perDay(x))} u per dag <span class="muted">gemiddeld</span></div>
-        <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
-        <div class="muted tiny">${other} · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
-        ${!ok && w.current ? (() => { const e = extra(x); return `<div class="goal-left"><div class="tiny">Nog ${e0(x[unit] - v)} ${thisPer} = ${h1(e.hours)} u</div><div class="goal-left-d"><b>+${h1(e.day)} u per dag</b> <span class="muted tiny">de komende ${left} ${left === 1 ? 'dag' : 'dagen'}</span></div>${(() => { const r = sched(x); return r ? `<div class="tiny goal-sched">${r.back > 0.05 ? `<span class="neg">${h1(r.back)} u achter</span>` : r.back < -0.05 ? `<span class="pos">${h1(-r.back)} u voor</span>` : 'op schema'} · vandaag nog ${h1(r.todayNeed)} u</div>` : ''; })()}</div>`; })() : ''}</div>`;
-    }).join('')}</div>`;
-  el.querySelectorAll('[data-sk]').forEach((btn) => btn.onclick = () => { goalSched = btn.dataset.sk; drawGoalPeriod(G, kind, i); });
-  $('#wPrev').onclick = () => drawGoalPeriod(G, kind, i - 1);
-  $('#wNext').onclick = () => drawGoalPeriod(G, kind, i + 1);
-  el.querySelectorAll('.period-toggle button').forEach((b) => b.onclick = () => { const k = b.dataset.k; drawGoalPeriod(G, k, (k === 'week' ? G.weeks : G.months).length - 1); });
-  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'week' && +b.dataset.w === i));
-  document.querySelectorAll('#monthList .hist-row').forEach((b) => b.classList.toggle('sel', kind === 'month' && +b.dataset.m === i));
 }
 /** Earnings excl. VAT: private bookings + fixed company hours (all booked and planned sessions on their day), per day, week or month, against the goals. */
 const EG_KINDS = [['day', 'Dag'], ['week', 'Week'], ['month', 'Maand']];
@@ -153,8 +64,8 @@ function egChart(v) {
   if (v.kind === 'day') return '';
   const W = 1000; const H = 190; const padB = 22; const n = v.days.length; const bw = W / n;
   const tot = (d) => d.private_net_cents + d.company_net_cents;
-  const dayGoal = v.steps.find((x) => x.key === 'target');
-  const perDay = dayGoal ? dayGoal.cents / (v.kind === 'month' ? Math.max(1, v.days.length) : 7) : 0;
+  const dayGoal = (v.plan ? v.plan.steps : v.steps).find((x) => x.key === 'target');
+  const perDay = dayGoal ? dayGoal.day_cents : 0;
   const max = Math.max(1, perDay * 1.15, ...v.days.map(tot));
   const y = (c) => (H - padB) * (1 - c / max);
   const today = todayStr();
@@ -185,8 +96,10 @@ function occBar(v) {
   const max = Math.max(top.pct * 1.12, O.pct * 1.06, 1);
   const x = (p) => `${Math.min(100, (p / max) * 100)}%`;
   const ofGoal = goal.cents ? Math.round((O.net_cents / goal.cents) * 100) : 0;
-  const diffH = Math.round((O.booked_hours - goal.hours) * 10) / 10;
-  const msg = state === 'bad' ? `Nog ${nlNum(Math.round((be.hours - O.booked_hours) * 10) / 10)} u om uit de kosten te geraken`
+  // hours still needed = money still needed ÷ hourly price excl. VAT (the same figure as in "Waar sta je")
+  const hp = O.price_ex_vat_cents || 1;
+  const diffH = Math.round(((O.net_cents - goal.cents) / hp) * 10) / 10;
+  const msg = state === 'bad' ? `Nog ${nlNum(Math.round(((be.cents - O.net_cents) / hp) * 10) / 10)} u om uit de kosten te geraken`
     : state === 'below' ? `Uit de kosten · nog ${nlNum(-diffH)} u tot je doel`
     : state === 'on' ? 'Precies op koers' : `${nlNum(diffH)} u meer dan je doel`;
   const perDay = O.open_hours / v.days.length;
@@ -211,33 +124,108 @@ function occBar(v) {
     ${cells}
   </div>`;
 }
-function drawEarnings(v) {
-  const el = $('#earn'); if (!el) return;
-  const T = v.totals; const P = T.private; const C = T.company;
-  const steps = v.steps; const top = Math.max(steps[steps.length - 1].cents, T.net_cents) * 1.04;
-  const pc = (c) => `${Math.min(100, (c / top) * 100)}%`;
-  const reached = steps.filter((x) => T.net_cents >= x.cents); const next = steps.find((x) => T.net_cents < x.cents);
-  const shift = (d) => { const f = v.kind === 'day' ? addDays(v.from, d) : v.kind === 'week' ? addDays(v.from, 7 * d) : (() => { let y = +v.from.slice(0, 4); let m = +v.from.slice(5, 7) + d; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, '0')}-01`; })(); return f; };
-  const kindTxt = { day: 'vandaag', week: 'deze week', month: 'deze maand' }[v.kind];
-  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Opbrengst · excl. btw</span>
+/**
+ * "Waar sta je": one card for the goals, on ONE basis (excl. VAT): private bookings on the day of the session +
+ * every company package at its full monthly price, spread over the days of the month. Always measured against the
+ * month: what the earlier days of the month brought too little (or too much) is added to (or taken off) the period.
+ */
+let dashStep = null;
+const h1 = (n) => nlNum(Math.round(n * 10) / 10);
+function drawDash(v) {
+  const el = $('#dash'); if (!el) return;
+  const T = v.totals; const P = T.private; const C = T.company; const G = v.plan; const S = G.steps;
+  const hp = G.price_ex_vat_cents || 1; const hours = (c) => Math.abs(c) / hp;
+  const tol = 50; // within 50 cents counts as exactly on schedule
+  const len = G.days; const isMonth = v.kind === 'month'; const cur = v.current;
+  const per = { day: cur ? 'vandaag' : 'die dag', week: cur ? 'deze week' : 'die week', month: cur ? 'deze maand' : 'die maand' }[v.kind];
+  const mName = fmt.month(dateNoon(`${G.month}-01`));
+  const now = G.period_cents; const doneH = P.hours + C.hours;
+  const reached = S.filter((x) => now >= x.target_cents - tol);
+  const next = S.find((x) => now < x.target_cents - tol);
+  const pick = S.find((x) => x.key === dashStep) || next || S[S.length - 1];
+  const shift = (d) => (v.kind === 'day' ? addDays(v.from, d) : v.kind === 'week' ? addDays(v.from, 7 * d) : (() => { let y = +v.from.slice(0, 4); let m = +v.from.slice(5, 7) + d; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, '0')}-01`; })());
+  const pill = reached.length ? `<span class="dash-pill ok">${icon('check', 12)} ${esc(reached[reached.length - 1].label.replace(/^\+ /, ''))} gehaald</span>`
+    : `<span class="dash-pill bad">${cur ? 'Nog onder break-even' : 'Onder break-even'}</span>`;
+  const money = (c, sub = '') => `<span class="gm"><b>${eur(Math.abs(c), { round: true })}</b><small>${h1(hours(c))} u${sub}</small></span>`;
+
+  // --- the one clear answer: what is still needed for the chosen step
+  const left = pick.left_cents; const pd = G.period_days_left;
+  const carryTxt = (x) => (G.days_before && !isMonth ? (x.carry_cents > tol ? `waarvan <b class="neg">${h1(hours(x.carry_cents))} u achterstand</b> van de vorige ${G.days_before} ${G.days_before === 1 ? 'dag' : 'dagen'} van ${esc(mName)}`
+    : x.carry_cents < -tol ? `je had <b class="pos">${h1(hours(x.carry_cents))} u voorsprong</b> van de vorige ${G.days_before} ${G.days_before === 1 ? 'dag' : 'dagen'} van ${esc(mName)} (gaat eraf)` : `de vorige dagen van ${esc(mName)} zaten precies op schema`) : '');
+  const answer = (() => {
+    const chips = `<div class="sched-pick">${S.map((x) => `<button type="button" data-sk="${x.key}" class="${x.key === pick.key ? 'on' : ''}">${x.key === 'base' ? 'Break-even' : x.key === 'salary' ? 'Loon' : x.label.replace(' uur per dag', ' u/dag')}</button>`).join('')}</div>`;
+    let main; let subl = '';
+    if (G.future && !cur) main = `${esc(pick.label)}: te halen <b>${eur(pick.target_cents, { round: true })}</b> = <b>${h1(hours(pick.target_cents))} u</b> ${per}. Al geboekt: ${h1(doneH)} u.`;
+    else if (left <= tol) main = `${icon('check', 16)} <b>${esc(pick.label)}</b> ${cur ? 'is gehaald' : 'gehaald'} ${per}${left < -tol ? ` · <b class="pos">${h1(hours(left))} u te veel</b> (${eur(-left, { round: true })}), dat gaat van de volgende dagen af` : ''}.`;
+    else if (cur) {
+      main = `Nog <b>${h1(hours(left))} u</b> verhuren ${per} (${eur(left, { round: true })}) voor <b>${esc(pick.label)}</b>.`;
+      if (v.kind !== 'day' && pd) subl = `= <b>${h1(hours(left) / pd)} u per dag</b> de komende ${pd} ${pd === 1 ? 'dag' : 'dagen'}`;
+    } else main = `<b class="neg">${h1(hours(left))} u te weinig</b> (${eur(left, { round: true })}) voor <b>${esc(pick.label)}</b> ${per}.`;
+    const c = carryTxt(pick);
+    return `<div class="dash-answer">${chips}<div class="dash-main">${main}</div>${subl ? `<div class="dash-sub">${subl}</div>` : ''}${c ? `<div class="dash-carry">${c}${pick.carry_cents > tol ? ' — die zit er al in' : ''}.</div>` : ''}
+      <div class="muted tiny">${esc(pick.label)} = ${eur(pick.month_cents, { round: true })} per maand${pick.sub ? ` (${esc(pick.sub)})` : ''} = ${h1(hours(pick.day_cents))} u per dag in ${esc(mName)}.</div></div>`;
+  })();
+
+  // --- the bar: what is in now against every step's target for this period (backlog included)
+  const top = Math.max(S[S.length - 1].target_cents, now, 1) * 1.04;
+  const pos = (c) => `${Math.max(0, Math.min(100, (c / top) * 100))}%`;
+  const nowAvg = hours(now) / len; const aimAvg = next ? hours(next.target_cents) / len : 0;
+  const nowTxt = v.kind === 'day' ? `nu <b>${h1(hours(now))} u</b>` : `nu gemiddeld <b>${h1(nowAvg)} u/dag</b>`;
+  const aimTxt = next ? (v.kind === 'day' ? `→ streef naar <b>${h1(hours(next.target_cents))} u</b> (${esc(next.label)})` : `→ streef naar <b>${h1(aimAvg)} u/dag</b> (${esc(next.label)})`) : '';
+  const inside = now / top > 0.3;
+  const bar = `<div class="dash-bar">
+      <div class="goals-track"><i class="fill-done" style="width:${pos(now)}"></i>${inside
+        ? `<span class="gt-now in" style="right:calc(100% - ${pos(now)} + 10px)">${nowTxt}</span>${aimTxt ? `<span class="gt-aim" style="left:calc(${pos(now)} + 10px);max-width:calc(100% - ${pos(now)} - 20px)">${aimTxt}</span>` : ''}`
+        : `<span class="gt-aim" style="left:calc(${pos(now)} + 10px);max-width:calc(100% - ${pos(now)} - 20px)"><span class="gt-now-o">${nowTxt}</span>${aimTxt ? ` ${aimTxt}` : ''}</span>`}
+        ${S.map((x) => `<span class="mk ${now >= x.target_cents - tol ? 'hit' : ''}" style="left:${pos(x.target_cents)}"></span>`).join('')}</div>
+      <div class="dash-marks">${S.map((x, k) => `<span class="${now >= x.target_cents - tol ? 'hit' : ''} ${k === S.length - 1 ? 'end' : ''} ${k % 2 ? 'lo' : ''}" style="left:${pos(x.target_cents)}"><b>${esc(x.key === 'base' ? 'Break-even' : x.key === 'salary' ? '+ Loon' : x.label)}</b>${eur(x.target_cents, { round: true })} · ${h1(hours(x.target_cents))} u</span>`).join('')}</div>
+    </div>`;
+
+  // --- the table: every step, what it asks this period and what is still needed per day / per week for the month
+  const back = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>achter</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>voor</em></span>` : '<span class="muted">op schema</span>');
+  const leftCell = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>${cur || G.future ? 'nog te halen' : 'te weinig'}</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>te veel</em></span>` : '<span class="g-pos">precies gehaald</span>');
+  const rest = (st) => (G.days_left ? (st.month_left_cents > tol ? `<span class="gm"><span>${eur(st.per_day_cents, { round: true })} <i>per dag</i> <small>${h1(hours(st.per_day_cents))} u</small></span><span>${eur(st.per_week_cents, { round: true })} <i>per week</i> <small>${h1(hours(st.per_week_cents))} u</small></span></span>` : '<span class="g-pos">maanddoel binnen</span>') : '<span class="muted">maand voorbij</span>');
+  const head = isMonth
+    ? '<th>Doel</th><th class="r">Maanddoel</th><th class="r">Nog / te veel</th><th class="r">Rest van de maand</th>'
+    : `<th>Doel</th><th class="r">Normaal ${v.kind === 'day' ? 'per dag' : 'per week'}</th><th class="r">Vorige dagen van ${esc(mName.split(' ')[0])}</th><th class="r">Te halen ${per}</th><th class="r">Nog / te veel</th><th class="r">Rest van de maand</th>`;
+  const rows = S.map((st) => `<tr class="${st.key === pick.key ? 'sel' : ''}"><td>${esc(st.label)}</td>${isMonth
+    ? `<td class="r">${money(st.month_cents)}</td><td class="r">${leftCell(st.left_cents)}</td>`
+    : `<td class="r">${money(st.own_cents)}</td><td class="r">${G.days_before ? back(st.carry_cents) : '<span class="muted">—</span>'}</td><td class="r">${money(Math.max(0, st.target_cents))}</td><td class="r">${leftCell(st.left_cents)}</td>`}<td class="r g-rest">${rest(st)}</td></tr>`).join('');
+
+  const who = `<div class="dash-who">
+      <div><span class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privé</span><b>${eur(P.net_cents, { round: true })}</b><span class="muted tiny">${P.bookings} ${P.bookings === 1 ? 'boeking' : 'boekingen'} · ${h1(P.hours)} u</span></div>
+      <div><span class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</span><b>${eur(C.net_cents, { round: true })}</b><span class="muted tiny">${C.list.length ? C.list.map((c) => `${esc(c.name)} (${esc(c.package)})`).join(' · ') : 'geen pakketten'} · ${h1(C.hours)} u</span></div>
+    </div>`;
+
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Waar sta je <span class="muted" style="letter-spacing:.08em">· excl. btw</span></span>
       <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${EG_KINDS.map(([k, l]) => `<button data-ek="${k}" class="${k === v.kind ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${v.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
-    <div class="eg-tiles">
-      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-priv"></i>Privéboekingen</div><div class="display">${eur(P.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(P.hours)} u geboekt · btw ${eur(P.vat_cents)}</div></div>
-      <div class="eg-tile"><div class="muted tiny eyebrow"><i class="eg-dot eg-comp"></i>Bedrijven</div><div class="display">${eur(C.net_cents, { round: true })}</div><div class="muted tiny">${C.companies || 0} ${C.companies === 1 ? 'pakket' : 'pakketten'} · ${nlNum(Math.round(C.hours * 10) / 10)} u${C.unplanned_hours ? ` (${nlNum(Math.round(C.unplanned_hours * 10) / 10)} u nog in te plannen)` : ' ingepland'} · btw ${eur(C.vat_cents)}</div></div>
-      <div class="eg-tile total"><div class="muted tiny eyebrow">Totaal</div><div class="display gold">${eur(T.net_cents, { round: true })}</div><div class="muted tiny">${nlNum(Math.round((P.hours + C.hours) * 10) / 10)} u geboekt en verkocht · btw apart: ${eur(T.vat_cents)}</div></div>
+      <button class="icon-btn" data-es="-1" aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:170px;text-align:center">${egLabel(v)}${cur ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-es="1" aria-label="Volgende">${icon('arrow', 14)}</button>
+      ${cur ? '' : '<button class="btn btn-text btn-sm" data-today>Vandaag</button>'}</div></div>
+    <div class="dash-top">
+      <div class="dash-now">
+        <div class="goals-eyebrow">Opbrengst ${per}</div>
+        <div class="goals-big"><span class="display">${eur(now, { round: true })}</span>${pill}</div>
+        <div class="muted small">${h1(doneH)} u verhuurd · btw apart: ${eur(T.vat_cents, { round: true })}</div>
+        ${who}
+      </div>
+      ${answer}
     </div>
-    <div class="eg-goalbox ${(() => { for (let i = 1; i < steps.length; i++) if ((steps[i].cents - steps[i - 1].cents) / top < 0.14) return 'has-low'; return ''; })()}"><div class="row between small" style="margin-bottom:8px;flex-wrap:wrap;gap:6px"><span>${reached.length ? `✓ <b style="font-weight:500">${esc(reached[reached.length - 1].label)}</b> behaald ${kindTxt}` : `Nog geen doel behaald ${kindTxt}`}</span>
-      <span class="muted">${next ? `nog ${eur(next.cents - T.net_cents, { round: true })} tot ${esc(next.label)}` : 'alle doelen behaald'}</span></div>
-      <div class="eg-track"><i class="eg-fill" style="width:${pc(T.net_cents)}"></i>${(() => { let low = false; return steps.map((x, i) => { low = i > 0 && (x.cents - steps[i - 1].cents) / top < 0.14 ? !low : false; return `<span class="eg-mark ${T.net_cents >= x.cents ? 'hit' : ''} ${low ? 'low' : ''}" style="left:${pc(x.cents)}"><b>${esc(x.label)}</b><em>${eur(x.cents, { round: true })}</em></span>`; }).join(''); })()}</div></div>
+    ${bar}
+    <div class="inc-goals"><div class="row between" style="flex-wrap:wrap;gap:8px"><span class="panel-title" style="font-size:12px">Alle doelen · ten opzichte van ${esc(mName)}</span>
+      <span class="muted tiny">${G.days_left ? `nog ${G.days_left} ${G.days_left === 1 ? 'dag' : 'dagen'} in ${esc(mName.split(' ')[0])} (vandaag inbegrepen)` : ''}</span></div>
+      <div class="table-wrap" style="border:0"><table class="table inc-goal-table"><thead><tr>${head}</tr></thead><tbody>${labelCells(head, rows)}</tbody></table></div></div>
     ${occBar(v)}
     ${egChart(v)}
-    <div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (vaste uren)</span>${v.kind !== 'day' ? '<span class="muted">Ga met de muis over een dag voor de bedragen.</span>' : ''}</div>
-    <p class="muted tiny" style="margin:10px 0 0">Alles wat geboekt of ingepland is, telt meteen mee op de dag van de sessie, ook als die dag nog moet komen. Een bedrijf met een pakket telt elke maand voor zijn volle pakketprijs excl. btw (per dag: pakketprijs ÷ dagen van de maand), betaald of niet (zie Betalingen bedrijven). Privéboekingen na terugbetalingen; een geannuleerde boeking valt er weer uit.</p>`;
-  const load2 = async (kind, date) => { try { drawEarnings(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
-  el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, v.kind === 'day' && b.dataset.ek !== 'day' ? v.from : (v.current ? todayStr() : v.from)));
+    ${v.kind !== 'day' ? `<div class="wc-legend" style="margin:8px 0 0"><span><i class="lg eg-priv"></i>Privé</span><span><i class="lg eg-comp"></i>Bedrijven (pakket per dag)</span><span class="muted">Ga met de muis over een dag voor de bedragen.</span></div>` : ''}
+    <p class="muted tiny" style="margin:12px 0 0"><b>Hoe er geteld wordt.</b> Alles excl. btw (de btw is niet van jou). Een privéboeking telt op de dag van de sessie, ook als die nog moet komen, na terugbetalingen. Een bedrijf telt elke maand één keer voor zijn volle pakketprijs, verdeeld over de dagen van de maand (betaald of niet: zie Betalingen bedrijven). Break-even en loon zijn maandbedragen: ÷ ${G.days_in_month} dagen = het deel per dag. Een uurdoel (bv. 6 uur per dag) vraagt die uren elke dag. Wat de vorige dagen van de maand te weinig brachten komt erbij, wat ze te veel brachten gaat ervan af. Uren = bedrag ÷ ${eur(hp)} (uurprijs excl. btw).</p>`;
+  const load2 = async (kind, date) => { try { drawDash(await api('GET', `/api/admin/earnings?kind=${kind}&date=${date}`)); } catch (err) { toastErr(err); } };
+  dashLoad = load2;
+  el.querySelectorAll('[data-sk]').forEach((b) => b.onclick = () => { dashStep = b.dataset.sk; drawDash(v); });
+  el.querySelectorAll('[data-ek]').forEach((b) => b.onclick = () => load2(b.dataset.ek, cur ? todayStr() : v.from));
   el.querySelectorAll('[data-es]').forEach((b) => b.onclick = () => load2(v.kind, shift(+b.dataset.es)));
+  const td = el.querySelector('[data-today]'); if (td) td.onclick = () => load2(v.kind, todayStr());
 }
+let dashLoad = null;
 /** Income & VAT: individual vs company income, each incl. VAT = VAT to pay + income excl. VAT. */
 const INC_KINDS = [['days', 'Dag'], ['weeks', 'Week'], ['months', 'Maand'], ['quarters', 'Kwartaal'], ['years', 'Jaar']];
 const MONTHS_NL = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
@@ -257,48 +245,25 @@ function coLine(c) {
   return `${L.length} bedrijven · ${c.packages.map((p) => `${p.n} × ${esc(p.name)}`).join(' · ')}`;
 }
 /** Copies each column header onto its cells (data-l), so on a phone every row can show as a card with labels. */
-const labelCells = (head, rows) => { const L = [...head.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/"/g, '&quot;')); return rows.replace(/<tr>(.*?)<\/tr>/gs, (_, tr) => { let k = 0; return `<tr>${tr.replace(/<td/g, () => `<td data-l="${L[k++] || ''}"`)}</tr>`; }); };
-/** Goals in the income panel: per step what this day / week / month should bring, measured against the month, with backlog or surplus. */
-function incGoals(kind, x) {
-  const G = x.goals; if (!G || !['days', 'weeks', 'months'].includes(kind)) return '';
-  const hp = G.price_ex_vat_cents || 1; const u = (c) => `${nlNum(Math.round((Math.abs(c) / hp) * 10) / 10)} u`;
-  const money = (c, sub = '') => `<span class="gm"><b>${eur(Math.abs(c), { round: true })}</b><small>${u(c)}${sub}</small></span>`;
-  const tol = 50; // within 50 cents counts as exactly on schedule
-  const back = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>achter</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>over</em></span>` : '<span class="muted">op schema</span>');
-  const left = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>nog te halen</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>te veel</em></span>` : '<span class="g-pos">precies gehaald</span>');
-  const monthName = fmt.month(dateNoon(`${G.month}-01`));
-  const cur = x.current; const unitTxt = kind === 'days' ? (cur ? 'vandaag' : 'die dag') : kind === 'weeks' ? (cur ? 'deze week' : 'die week') : (cur ? 'deze maand' : 'die maand');
-  const rest = (st) => (G.days_left ? (st.month_left_cents > tol ? `<span class="gm"><span>${eur(st.per_day_cents, { round: true })} <i>per dag</i> <small>${u(st.per_day_cents)}</small></span><span>${eur(st.per_week_cents, { round: true })} <i>per week</i> <small>${u(st.per_week_cents)}</small></span></span>` : '<span class="g-pos">maanddoel al binnen</span>') : '<span class="muted">maand voorbij</span>');
-  const head = kind === 'months'
-    ? `<th>Doel</th><th class="r">Maand</th><th class="r">Gehaald tot nu</th><th class="r">Zeker nog (pakketten)</th><th class="r">Nog te halen</th><th class="r">Rest van de maand</th>`
-    : `<th>Doel</th><th class="r">Per dag</th><th class="r">${kind === 'days' ? 'Vorige dagen' : 'Vorige weken'}</th><th class="r">Doel ${unitTxt}</th><th class="r">Gehaald ${unitTxt}</th><th class="r">${cur ? 'Nog' : 'Resultaat'} ${unitTxt}</th><th class="r">Rest van de maand</th>`;
-  const rows = G.steps.map((st) => kind === 'months'
-    ? `<tr><td>${esc(st.label)}</td><td class="r">${money(st.month_cents)}</td><td class="r">${money(G.month_so_far_cents)}</td><td class="r">${money(G.packages_to_come_month_cents)}</td><td class="r">${left(st.month_left_cents)}</td><td class="r g-rest">${rest(st)}</td></tr>`
-    : `<tr><td>${esc(st.label)}</td><td class="r">${money(st.day_cents)}</td><td class="r">${G.days_before ? back(st.carry_cents) : '<span class="muted">—</span>'}</td><td class="r">${money(Math.max(0, st.target_cents))}</td><td class="r">${money(G.period_cents + G.packages_to_come_cents)}</td><td class="r">${left(st.left_cents)}</td><td class="r g-rest">${rest(st)}</td></tr>`).join('');
-  return `<div class="inc-goals"><div class="row between" style="flex-wrap:wrap;gap:8px"><span class="panel-title" style="font-size:12px">Doelen · ten opzichte van ${esc(monthName)}</span>
-      <span class="muted tiny">${G.days_left ? `nog ${G.days_left} ${G.days_left === 1 ? 'dag' : 'dagen'} in de maand (incl. vandaag)` : ''}</span></div>
-    <div class="table-wrap" style="border:0"><table class="table inc-goal-table"><thead><tr>${head}</tr></thead><tbody>${labelCells(head, rows)}</tbody></table></div>
-    <p class="muted tiny" style="margin:8px 0 0">Excl. btw. Het maanddoel wordt verdeeld over de ${G.days_in_month} dagen van de maand. Wat de vorige ${kind === 'weeks' ? 'weken' : 'dagen'} te weinig brachten komt bij het doel ${unitTxt}; wat ze te veel brachten gaat ervan af. Bedrijfspakketten tellen per dag mee (pakketprijs ÷ dagen van de maand), ook de dagen die nog komen: dat geld is zeker. Uren = bedrag ÷ ${eur(hp)} (uurprijs excl. btw).</p></div>`;
-}
+const labelCells = (head, rows) => { const L = [...head.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/"/g, '&quot;')); return rows.replace(/<tr([^>]*)>(.*?)<\/tr>/gs, (_, at, tr) => { let k = 0; return `<tr${at}>${tr.replace(/<td/g, () => `<td data-l="${L[k++] || ''}"`)}</tr>`; }); };
 function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   const el = $('#income'); if (!el) return;
   const list = I[kind]; const x = list[i];
   const row = (name, sub, v, cls = '') => `<tr class="${cls}"><td>${name}${sub ? `<div class="muted tiny">${sub}</div>` : ''}</td><td class="r num">${eur(v.gross_cents)}</td><td class="r num">${eur(v.vat_cents)}</td><td class="r num gold">${eur(v.net_cents)}</td></tr>`;
-  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Binnengekomen &amp; btw</span>
+  el.innerHTML = `<div class="card-head" style="flex-wrap:wrap;gap:10px"><span class="panel-title">Geld binnengekomen &amp; btw <span class="muted" style="letter-spacing:.08em">· voor de boekhouding</span></span>
       <div class="row" style="gap:8px;flex-wrap:wrap"><div class="period-toggle" style="margin:0">${INC_KINDS.map(([k, l]) => `<button data-ik="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
       <button class="icon-btn" data-step="-1" ${i ? '' : 'disabled'} aria-label="Vorige">${icon('back', 14)}</button><span class="small" style="min-width:150px;text-align:center"><span>${incLabel(kind, x)}</span>${x.current ? ' <span class="muted">(loopt)</span>' : ''}</span><button class="icon-btn" data-step="1" ${i < list.length - 1 ? '' : 'disabled'} aria-label="Volgende">${icon('arrow', 14)}</button></div></div>
     <div class="grid grid-3" style="gap:12px;margin:6px 0 16px">
       <div class="inc-tile"><div class="muted tiny eyebrow">Binnengekomen (incl. btw)</div><div class="display">${eur(x.total.gross_cents, { round: true })}</div><div class="muted tiny">${nlNum(x.individual.hours + x.corporate.hours)} u verhuurd · ${x.individual.bookings} boekingen + ${x.corporate.companies.length} ${x.corporate.companies.length === 1 ? 'bedrijf' : 'bedrijven'}</div></div>
       <div class="inc-tile vat"><div class="muted tiny eyebrow">Naar de btw</div><div class="display">${eur(x.total.vat_cents, { round: true })}</div><div class="muted tiny">zet dit apart voor de btw-aangifte</div></div>
-      <div class="inc-tile net"><div class="muted tiny eyebrow">Voor jou (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">telt voor je doelen, vóór kosten</div></div>
+      <div class="inc-tile net"><div class="muted tiny eyebrow">Voor jou (excl. btw)</div><div class="display gold">${eur(x.total.net_cents, { round: true })}</div><div class="muted tiny">op de dag van betaling, vóór kosten</div></div>
     </div>
     <div class="table-wrap inc-table" style="border:0"><table class="table"><thead><tr><th></th><th class="r">Incl. btw</th><th class="r">Btw</th><th class="r">Excl. btw</th></tr></thead><tbody>
       ${row('Individueel', `${x.individual.bookings} ${x.individual.bookings === 1 ? 'boeking' : 'boekingen'} · ${nlNum(x.individual.hours)} u verhuurd${x.individual.bookings ? ` · gemiddeld ${eur(Math.round(x.individual.gross_cents / x.individual.bookings))} per boeking` : ''}`, x.individual)}
       ${row('Bedrijven', `${coLine(x.corporate)} · ${nlNum(Math.round(x.corporate.hours * 10) / 10)} u pakketuren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
       ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
     </tbody></table></div>
-    ${incGoals(kind, x)}
-    <p class="muted tiny" style="margin:10px 0 0">Boekingen op de dag van betaling, terugbetalingen eraf. Een bedrijf telt één keer per maand: met de factuur waarvan de periode vooral in die maand valt (ook als de volgende factuur al vooraf gemaakt is). In Financiën staan facturen op hun factuurdatum, zoals de btw-aangifte vraagt. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
+    <p class="muted tiny" style="margin:10px 0 0"><b>Let op: dit is iets anders dan Waar sta je.</b> Hier staat wat er echt op je rekening binnenkwam, met de btw die je moet afdragen; Waar sta je telt op de dag van de sessie. Boekingen op de dag van betaling, terugbetalingen eraf. Een bedrijf telt één keer per maand: met de factuur waarvan de periode vooral in die maand valt (ook als de volgende factuur al vooraf gemaakt is). In Financiën staan facturen op hun factuurdatum, zoals de btw-aangifte vraagt. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
   el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
   el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
 }
@@ -328,12 +293,6 @@ function paymentsPanel(P) {
     ${P.upcoming.length ? `<div class="small muted" style="margin:14px 0 2px">Binnenkort te betalen</div><div class="list">${P.upcoming.map((i) => row(i, true)).join('')}</div>` : ''}
     ${P.paid.length ? `<details style="margin-top:12px"><summary class="small muted" style="cursor:pointer">Recent ontvangen (${P.paid.length})</summary><div class="list">${P.paid.map((i) => row(i, false)).join('')}</div></details>` : ''}
     <p class="muted tiny" style="margin:10px 0 0">De factuur voor de volgende periode wordt 14 dagen voor de vervaldag automatisch gemaakt en gemaild. Is ze de dag na de vervaldag nog niet betaald, dan krijgt het bedrijf automatisch één herinnering. Controleer je rekening en klik <b>Betaald</b> met de datum waarop het geld binnenkwam.</p></div>`;
-}
-function initGoals(G) {
-  drawGoalPeriod(G, 'week', G.weeks.length - 1);
-  const jump = () => $('#goals').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  document.querySelectorAll('#weekList .hist-row').forEach((b) => b.onclick = () => { drawGoalPeriod(G, 'week', +b.dataset.w); jump(); });
-  document.querySelectorAll('#monthList .hist-row').forEach((b) => b.onclick = () => { drawGoalPeriod(G, 'month', +b.dataset.m); jump(); });
 }
 const pctf = (x) => `${Math.round(x * 100)}%`;
 const hrs = (m) => `${(m / 60).toLocaleString('en', { maximumFractionDigits: 1 })} h`;
@@ -384,8 +343,7 @@ async function overview() {
   header('Overview', `<a class="btn btn-gold btn-sm" href="#/bookings/new">${icon('plus', 16)} New booking</a>`);
   load();
   const o = await api('GET', '/api/admin/overview');
-  const m = o.month_revenue;
-  const warn = [];
+    const warn = [];
   if (o.payments.provider !== 'stripe') warn.push(`Payments run in <b>${o.payments.provider === 'test' ? 'TEST MODE' : 'disabled'}</b> — configure <code>STRIPE_SECRET_KEY</code> and <code>STRIPE_WEBHOOK_SECRET</code> to accept real payments.`);
   else if (o.payments.mode === 'test') warn.push('Stripe is connected with <b>test keys</b>.');
   if (o.email === 'log') warn.push('Email delivery is not configured (SMTP). Emails are stored in Notifications instead of sent.');
@@ -394,38 +352,26 @@ async function overview() {
   if (o.pending_refunds) warn.push(`${o.pending_refunds} refund(s) pending or failed — see Finance.`);
   view.innerHTML = `
     ${warn.length ? `<div class="notice notice-gold" style="margin-bottom:22px">${icon('info', 18)}<div class="stack" style="--gap:4px">${warn.map((w) => `<div>${w}</div>`).join('')}</div></div>` : ''}
-    <div class="card" id="income" style="margin-bottom:16px"></div>
-    <div class="card" id="earn" style="margin-bottom:16px"></div>
-    ${goalsPanel(o.goals)}
+    <div class="card" id="dash" style="margin-bottom:16px"></div>
+    <div class="grid" style="grid-template-columns:2fr 1fr;margin-bottom:16px">
+      <div class="card"><div class="card-head"><span class="panel-title">Vandaag</span><a href="#/calendar" class="small gold">Planner</a></div>
+        ${o.todays_bookings.length ? `<div class="list">${o.todays_bookings.map((b) => `<a class="list-row" href="#/bookings/${b.id}"><div class="display" style="font-size:24px;width:64px">${fmt.time(b.start_at)}</div><div class="grow"><div class="small">${esc(b.host || '—')}</div><div class="muted tiny">${b.type === 'shared' ? `Open · ${b.participants}/${b.capacity}` : 'Private'}</div></div>${typeB(b.type)}</a>`).join('')}</div>` : '<div class="muted small">No bookings today.</div>'}
+        <div class="muted tiny" style="margin-top:10px">${o.upcoming_count} upcoming in total</div></div>
+      <div class="stack" style="--gap:16px">
+        ${stat('Customers', o.customers, `+${o.new_customers_30d} in 30 days · ${o.corporate_clients} corporate clients`)}
+        ${stat('Open wallet balances', eur(o.wallet.outstanding_cents, { round: true }), 'prepaid by customers')}
+        ${o.unread_messages ? stat('Unhandled messages', o.unread_messages, '<a href="#/messages" class="gold">Open</a>') : ''}
+      </div>
+    </div>
     ${paymentsPanel(o.company_payments)}
-    <div class="grid grid-4">
-      ${stat("Today's bookings", o.todays_bookings.length, `${o.upcoming_count} upcoming in total`)}
-      ${stat('Customers', o.customers, `+${o.new_customers_30d} in 30 days · ${o.corporate_clients} corporate clients`)}
-      ${stat('Refunds this month', eur(m.refunds_cents, { round: true }), 'cancellations only')}
-      ${stat('Open wallet balances', eur(o.wallet.outstanding_cents, { round: true }), `prepaid by customers · top-ups this month ${eur(o.wallet.topups_month.total)}`)}
-    </div>
-    <div class="grid" style="grid-template-columns:2fr 1fr;margin-top:16px">
-      <div class="card"><div class="card-head"><span class="panel-title">Betalingen ontvangen · laatste 14 dagen (incl. btw)</span><a href="#/finance" class="small gold">Financiën</a></div><div class="chart" id="rev"></div></div>
-      <div class="card"><div class="card-head"><span class="panel-title">Today</span><a href="#/calendar" class="small gold">Planner</a></div>
-        ${o.todays_bookings.length ? `<div class="list">${o.todays_bookings.map((b) => `<a class="list-row" href="#/bookings/${b.id}"><div class="display" style="font-size:24px;width:64px">${fmt.time(b.start_at)}</div><div class="grow"><div class="small">${esc(b.host || '—')}</div><div class="muted tiny">${b.type === 'shared' ? `Open · ${b.participants}/${b.capacity}` : 'Private'}</div></div>${typeB(b.type)}</a>`).join('')}</div>` : '<div class="muted small">No bookings today.</div>'}</div>
-    </div>
-    <div class="grid grid-2" style="margin-top:16px">
-      <div class="card"><div class="card-head"><span class="panel-title">Popular booking times · 90 days</span></div><div class="chart" id="hours"></div></div>
-      <div class="card"><div class="card-head"><span class="panel-title">Totals</span></div>
-        <div class="kv"><span>Total confirmed bookings</span><span>${o.total_bookings}</span></div>
-        <div class="kv"><span>Betaald door klanten (maand, incl. btw)</span><span>${eur(m.individual_cents)}</span></div>
-        <div class="kv"><span>Betaalde bedrijfsfacturen (maand, incl. btw)</span><span>${eur(m.corporate_cents)}</span></div>
-        <div class="kv"><span>Refunds (month)</span><span>${eur(m.refunds_cents)}</span></div>
-        <div class="kv"><span>Wallet top-ups (month)</span><span>${eur(o.wallet.topups_month.total)}</span></div>
-        <div class="kv"><span>Open wallet balances (prepaid)</span><span>${eur(o.wallet.outstanding_cents)}</span></div>
-        <div class="kv"><span>Unhandled messages</span><span>${o.unread_messages}</span></div></div>
-    </div>`;
-  drawEarnings(o.earnings);
+    <div class="card" id="income" style="margin-bottom:16px"></div>
+    ${historyPanel(o.goals)}
+    <div class="card"><div class="card-head"><span class="panel-title">Popular booking times · 90 days</span></div><div class="chart" id="hours"></div></div>`;
+  drawDash(o.earnings);
   drawIncome(o.income);
   const allInv = [...o.company_payments.overdue, ...o.company_payments.upcoming];
   view.querySelectorAll('#payPanel [data-paid]').forEach((b) => b.onclick = () => markPaid(allInv.find((i) => i.id === +b.dataset.paid), overview));
-  initGoals(o.goals);
-  barChart($('#rev'), o.revenue_14d.map((d) => ({ label: fmt.dom(dateNoon(d.date)), tipLabel: fmt.day(dateNoon(d.date)), value: d.gross_cents, extra: `VAT ${eur(d.vat_cents)}` })));
+  view.querySelectorAll('#goals .hist-row').forEach((b) => b.onclick = async () => { await dashLoad(b.dataset.kind, b.dataset.date); $('#dash').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
   const hoursAll = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
   barChart($('#hours'), hoursAll.map((h) => ({ label: h, tipLabel: `${h}:00`, value: o.popular_hours.find((x) => x.hour === h)?.count || 0 })), { fmtV: (v) => String(Math.round(v)), height: 200 });
 }

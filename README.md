@@ -65,19 +65,24 @@ Test mode is never presented as a real payment. The checkout screen, the receipt
 - **Company door code:** every company has one unique door code (4–10 digits) that its employees share. The owner enters it when creating the company (empty = random) and can change it on the company page (*Code wijzigen*); the old code stops working at once. The code opens the door only during the company's fixed hours (from the early-entry minutes before the start until the grace minutes after the end) and only while the account is active. Employees see it in the app under Profile → Company. Door checks with a company code are logged in Toegangsbeheer as *bedrijfscode*. A company code can never be the same as a company's or an active personal code.
 - **Vaste blokkeringen:** weekly rules (e.g. every Tuesday and Thursday 12:00–14:00 for company X, optional start and end date). Occurrences are stored as blocked slots up to the booking horizon and rolled forward hourly. Slots that were already booked are skipped and listed. Releasing one occurrence keeps it free; stopping a rule frees all its future occurrences (bookings already made stay). The card *Vaste uren per bedrijf* compares the planned weekly hours with each company's package.
 
-## Earnings (admin overview)
+## Admin overview: "Waar sta je" (goals, earnings, occupancy)
 
-The overview opens with **Opbrengst · excl. btw** (Dag / Week / Maand, browse with the arrows):
+The overview opens with ONE card, **Waar sta je · excl. btw** (Dag / Week / Maand, browse with the arrows, *Vandaag* jumps back). Every goal figure on it uses the same basis:
 
-Everything that is booked or planned counts at once, on the day of the session, also when that day is still to come.
+- **Privé**: bookings by customers, excl. VAT, on the day of the session (also when that day is still to come), after refunds; a cancelled booking with a refund drops out again.
+- **Bedrijven**: a company with a package counts once a month at its full package price excl. VAT, spread over the days of the month (monthly price ÷ days), from its start day as long as it is a customer (a cancelled company until the end of its last paid period). Paid or not: payment status is under Betalingen bedrijven. There is no separate "still to come" figure: the whole month's package already counts.
 
-- **Privéboekingen**: bookings by customers, excl. VAT, on the session day, after refunds (a cancelled booking with a refund drops out again).
-- **Bedrijven**: a company that took a package counts at its full package price excl. VAT every month, from its start day as long as it is a customer (a cancelled company until the end of its last paid period); per day that is the monthly price ÷ the days of the month. Paid or not (payment status is under Betalingen bedrijven). Its fixed hours show as hours.
-- **Totaal**, a goal bar with the four steps (break-even = costs + loan, + pay, 6 h/day, 10 h/day, scaled to the period) and a chart per day (private and companies stacked, with the daily goal line).
+The card shows:
 
-- **Bezetting** (occupancy): booked private hours + company package hours ÷ every open hour of the period (24/7 = 24 h a day). A package counts with its full hours (hours per week × 4 a month, spread over the days) as long as no weekly plan exists; once it is planned, the planned hours count. The marks on the bar (break-even, pay, goal) are the hours at which the revenue above reaches that amount, so bar, status, "% of your goal" and "nog X u" always agree with the euro figures, package money included. For a week or month each day gets a cell coloured on that day's revenue against a day's share of the steps (future days without a private booking stay grey).
+1. **Opbrengst** of the period, a status (the highest step reached), hours rented, the VAT set apart, and the split Privé (amount, bookings, hours) / Bedrijven (amount, the companies with their package, hours).
+2. **The answer box**: for one step (the next one not reached; switch with the chips) how many hours are still to rent in this period and what that is in euros, for a week also per day for the days left, and the backlog or surplus of the earlier days of the month that is already in it.
+3. **The bar**: what is in now against every step's target for this period, with "nu gemiddeld X u/dag → streef naar Y u/dag".
+4. **Alle doelen · ten opzichte van <maand>** — always measured against the month. Break-even (costs + loan) and pay are month amounts: ÷ the days of the month = the daily share. An hour goal (6 h / 10 h a day) asks its hours on every open day (so a 31-day month asks 31 × 6 h). For a day or week: the normal share, the backlog (*achter*) or surplus (*voor*) of the earlier days of that month (what they should have brought minus what they brought; too little is added, too much is taken off), the target for the period, what is still to get (or *te veel*), and for the rest of the month what is needed per day and per week. For a month: the month amount, what is still missing and per day / per week for the days left.
+5. **Bezetting**: booked private hours + company package hours ÷ every open hour (24/7 = 24 h a day). The marks are the same targets as the table (backlog included), placed at the hours where the revenue reaches them, so "nog X u" is the same number everywhere. Per day a coloured cell, then a chart per day (private and companies stacked, with the 6 h/day line).
 
-The week and month ratings of the goals panel (right below) use the same figure. Goals in hours per day count 7 rental days a week and 30 a month (open 24/7; set in Settings → Doelen). The tiles further down (payments received, paid company invoices) are cash in, incl. VAT, and are labelled as such. The VAT overview below (based on payments) is for the VAT return.
+Hours = amount ÷ hourly price excl. VAT. API: `GET /api/admin/earnings?kind=day|week|month&date=YYYY-MM-DD` returns the totals, the days, the occupancy and `plan` (the goal table).
+
+Below it: today's bookings and a few tiles, **Betalingen bedrijven**, **Geld binnengekomen & btw** (cash basis for the accountant, see Finance), **Vorige weken & maanden** (ratings; a click opens that period in Waar sta je) and the popular booking times.
 
 ## Company packages
 
@@ -102,9 +107,7 @@ Per month, quarter or year (browse with the arrows), on one basis: bookings on t
 - **Omzet per soort**, **Geld binnen en buiten**, the wallet movements (opening balance → closing balance) and open company invoices.
 - **Verkoopdagboek**: every sale and credit note, filterable, with a CSV export (semicolon separated, decimal comma: opens directly in Excel) — `GET /api/admin/accounting?kind=month|quarter|year&date=YYYY-MM-DD[&format=csv]`.
 
-The overview's **Binnengekomen & btw** panel (at the top; per day, week, month, quarter or year) shows the same bookings, with the number of bookings, hours rented and the packages. Company invoices are placed differently there, to give a real picture of each month: an invoice counts in the month that holds the middle of its billing period (the month it mostly covers), so a company counts exactly once a month, even when its next invoice was already made in advance (14 days before). Finance keeps the invoice date, as the VAT return requires.
-
-Under it, **Doelen** (day, week and month) measures every step against the month: the month amount ÷ the days of the month is the daily share. For a day or week it shows the daily share, the backlog or surplus of the earlier days / weeks of that month (what they should have brought minus what they brought: too little is added to today's or this week's target, too much is taken off), the target for the period, what it brought, what is still to get (or how much too much), and for the rest of the month what is needed per day and per week. The month view shows the month amount, what came in so far, the package money still to come (certain), what is still missing and per day / per week for the rest of the month. Basis: excl. VAT, bookings on the day they are paid minus credit notes, company packages per day (package price ÷ days of the month).
+The overview's **Geld binnengekomen & btw** panel (per day, week, month, quarter or year) shows what actually came in, with the VAT to set apart: bookings on the day they are paid, with the number of bookings, hours rented and the packages. Company invoices count in the month that holds the middle of their billing period, so a company counts exactly once a month, even when its next invoice was already made in advance (14 days before). Finance keeps the invoice date, as the VAT return requires. The goals are not in this panel: they are in *Waar sta je*, on the session basis.
 
 ## Company payments (admin overview)
 
@@ -115,24 +118,16 @@ Companies pay in advance: the invoice for a period must be on the owner's accoun
 - After checking the bank account, click **Betaald** and enter the day the money arrived: the invoice becomes *Betaald op tijd* or *Betaald · n d te laat*. *Toch niet betaald* undoes it.
 - An invoice still open the day after its due date gets one automatic reminder email; *Herinnering mailen* sends one by hand.
 
-## Income & VAT (admin overview)
+## Revenue goals (Settings → Doelen & kosten)
 
-The overview opens with **Inkomsten & btw**: everything that came in, per week, month, quarter (VAT return) or year, with previous periods to browse. Three figures: received (incl. VAT), VAT to set aside and pay to the tax office, and the owner's income excl. VAT. A table splits them into **Individueel** (sessions and open sessions, after refunds, dated on the booking day) and **Bedrijven** (paid package invoices, dated on the payment day). Wallet top-ups only count once they are spent on a booking.
-
-## Revenue goals (admin overview)
-
-The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month. The costs come first:
+All goals are excl. VAT (income tax on the yearly profit is not taken into account). Four steps, the costs first:
 
 1. Break-even — operating costs PRIVORA (€2.500/month) + the loan repayment (€75.000 over 10 years at 5%: €795/month) = €3.295
 2. + Own pay — the owner's salary, a cost for the company (€2.115/month), cumulative €5.410
-3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
+3. 6 rented hours per day (6 × hourly price excl. VAT, every open day)
 4. 10 rented hours per day (ultimate goal)
 
-Every step also shows its average in hours per day (amount ÷ price excl. VAT ÷ rental days). For the running week or month, each step not yet reached shows what is missing in euros and hours, and the extra hours per day to book in the days that are left (today included); the *Volgende stap* box says what to aim for per day. The goal bar itself shows, inside or right after the gold fill, the current average in hours per day (revenue ÷ price excl. VAT ÷ rental days, so it lines up with the marks) and what to aim for: the next step in hours per day and the extra hours per day for the days left.
-
-**Op schema** (running week or month): for a step (the next one by default; switch with the chips) the box shows the hours per day it asks, whether the days before today are ahead or behind (what they should have brought minus what they brought, revenue ÷ price excl. VAT, packages included), what is already booked today, and so how many hours are still to book *today* to be back on schedule (today's share + the backlog of earlier days − what today already has). Each step tile shows the same in one line. Example: break-even asks 3 h a day; yesterday brought 1 h instead of 3, today has 2 h → today still 3 h.
-
-Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.410), Break-even (≥ €3.295), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
+Ratings of a week / month (Vorige weken & maanden; a week counts against month × 12 ÷ 52): Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.410), Break-even (≥ €3.295), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
 
 **Caching:** HTML, CSS and JS are served with `Cache-Control: no-cache` (ETag revalidation) and the service worker fetches code network-first, so a deploy never shows new pages with old styles.
 

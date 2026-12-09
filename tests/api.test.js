@@ -590,15 +590,22 @@ test('income overview: individual + companies = total, VAT split per period', as
   assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/renew`)).status, 200);
   const o2 = (await admin('GET', '/api/admin/overview')).body;
   for (const m of o2.income.months) for (const c of m.corporate.companies) assert.ok(c.invoices <= 1, `${m.label} ${c.name} ${c.invoices}`);
-  // goals against the month: backlog carries over, what is left = target − achieved − package money still to come
-  for (const [k, x] of [['days', o2.income.days.at(-1)], ['weeks', o2.income.weeks.at(-1)], ['months', o2.income.months.at(-1)]]) {
-    const G = x.goals; assert.ok(G && G.steps.length === 4, k);
+  // "Waar sta je": goals against the month on the earnings basis; backlog carries over, left = target − achieved
+  const today = util.localDate(Date.now());
+  for (const kind of ['day', 'week', 'month']) {
+    const v = (await admin('GET', `/api/admin/earnings?kind=${kind}&date=${today}`)).body; const G = v.plan;
+    assert.ok(G && G.steps.length === 4, kind);
+    assert.equal(G.period_cents, v.totals.net_cents, `${kind} same figure as the earnings`);
+    assert.ok(Array.isArray(v.totals.company.list) && typeof v.totals.private.bookings === 'number');
     for (const st of G.steps) {
-      assert.ok(Math.abs(st.day_cents * G.days_in_month - st.month_cents) <= G.days_in_month, `${k} daily share`);
-      assert.ok(Math.abs(st.left_cents - (st.target_cents - G.period_cents - G.packages_to_come_cents)) <= 1, `${k} left`);
-      assert.ok(Math.abs(st.month_left_cents - (st.month_cents - G.month_so_far_cents - G.packages_to_come_month_cents)) <= 1, `${k} month left`);
-      if (G.days_left) assert.ok(Math.abs(st.per_week_cents - st.per_day_cents * 7) <= 7, `${k} per week`);
+      assert.ok(Math.abs(st.left_cents - (st.target_cents - G.period_cents)) <= 1, `${kind} left`);
+      assert.ok(Math.abs(st.target_cents - (st.own_cents + st.carry_cents)) <= 1, `${kind} target = own + carry`);
+      assert.ok(Math.abs(st.month_left_cents - (st.month_cents - G.month_cents)) <= 1, `${kind} month left`);
+      if (kind === 'day' && st.key === 'target') assert.equal(st.own_cents, 6 * G.price_ex_vat_cents, '6 h a day is 6 h every day');
+      if (G.days_left && st.month_left_cents > 0) assert.ok(Math.abs(st.per_week_cents - st.per_day_cents * 7) <= 7, `${kind} per week`);
     }
+    // occupancy marks follow the same targets
+    for (const o of v.occupancy.steps) assert.equal(o.cents, Math.max(0, G.steps.find((x) => x.key === o.key).target_cents));
   }
   const months = o2.income.months.filter((m) => m.corporate.companies.some((c) => c.name === 'Once BV'));
   assert.ok(months.length >= 1);

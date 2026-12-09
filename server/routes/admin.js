@@ -55,49 +55,48 @@ function revenueBetween(from, to) {
  * quarter (VAT return) and year, with previous periods to browse.
  */
 /**
- * Goals for a day, week or month of the income overview, always measured against the MONTH (reference month = the
- * month of the day, of the week's Thursday, or the month itself). Money is this panel's basis excl. VAT: bookings on
- * the day they are paid (minus credit notes) + each company's package spread over the days of the month.
- * Per step: the month amount ÷ the days of the month is the daily share. The days (or weeks) of the month before the
- * period should have brought their shares: what they brought less or more carries over (backlog or surplus), so the
- * period's target = its own shares + the backlog. Plus what is still needed per day and per week for the rest of the month.
+ * The plan for a day, week or month, always measured against the MONTH (reference month = the month of the day, of
+ * today for the running week or else of the week's Thursday, or the month itself). Same basis as the earnings view
+ * (excl. VAT): private bookings on the session day + each company's package at its full monthly price, spread over the
+ * days of the month. Per step: the month amount ÷ the days of the month is a day's share. The days of the month before
+ * the period should have brought their shares: what they brought less or more carries over (backlog or surplus), so
+ * the period's target = its own shares + that carry. Plus what the rest of the month still needs per day and per week.
  */
-function goalTrack(fromD, toD, now = Date.now()) {
-  const { steps, exVat } = goalSteps();
-  const len = Math.round((Date.parse(toD) - Date.parse(fromD)) / 864e5);
-  const refD = len >= 28 ? fromD : len === 7 ? addDays(fromD, 3) : fromD;
-  const MS = `${refD.slice(0, 7)}-01`; const y = +MS.slice(0, 4); const m = +MS.slice(5, 7);
-  const ME = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
-  const dim = Math.round((Date.parse(ME) - Date.parse(MS)) / 864e5);
-  const today = localDate(now); const tomorrow = addDays(today, 1);
-  const minD = (a, b) => (a < b ? a : b); const maxD = (a, b) => (a > b ? a : b);
-  const netOn = (a, b) => { // [a, b) as local dates, never past today
-    const e = minD(b, tomorrow); if (e <= a) return 0;
-    const A = localToUtc(a, 0); const B = localToUtc(e, 0);
-    const L = salesLines(A, B).filter((x) => x.kind !== 'company');
-    return sumLines(L).net_cents + companyPackages(A, B).net_cents;
-  };
-  const ps = maxD(fromD, MS); const pe = minD(toD, ME);
+function goalPlan(fromD, toD, now = Date.now()) {
+  const { g, steps, exVat } = goalSteps();
+  const today = localDate(now);
   const days = (a, b) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5));
-  const daysBefore = days(MS, ps); const daysP = days(ps, pe);
-  const before = netOn(MS, ps); const inP = netOn(ps, pe); const soFar = netOn(MS, ME);
-  // package money still to come (certain): the companies' shares of the days after today
-  const pkgAfter = (a, b) => { const st = maxD(a, tomorrow); return b > st ? companyPackages(localToUtc(st, 0), localToUtc(b, 0)).net_cents : 0; };
-  const pkgP = pkgAfter(ps, pe); const pkgMonth = pkgAfter(MS, ME);
-  const daysLeft = today >= ME ? 0 : days(maxD(today, MS), ME);
+  const len = days(fromD, toD);
+  const refD = len === 7 ? (fromD <= today && today < toD ? today : addDays(fromD, 3)) : fromD;
+  const monthEnd = (d) => { const y = +d.slice(0, 4); const m = +d.slice(5, 7); return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`; };
+  const MS = `${refD.slice(0, 7)}-01`; const ME = monthEnd(MS); const dim = days(MS, ME);
+  const net = (a, b) => (b > a ? earnings(localToUtc(a, 0), localToUtc(b, 0)).net_cents : 0);
+  const daysBefore = fromD > MS ? days(MS, fromD) : 0;
+  const before = net(MS, fromD > MS ? fromD : MS);
+  const inP = net(fromD, toD); const month = len >= 28 ? inP : net(MS, ME);
+  const daysLeft = today >= ME ? 0 : today < MS ? dim : days(today, ME);
+  const periodLeft = today >= toD ? 0 : today < fromD ? len : days(today, toD);
+  // a day's share in its own month (a week can start in the month before)
+  const dimOf = (d) => days(`${d.slice(0, 7)}-01`, monthEnd(d));
+  // an hour goal (6 h a day) asks its hours on every open day, so its month = hours × price × the days of THAT month;
+  // a cost step (break-even, pay) is a fixed month amount, so a day's share = month ÷ the days of the month
+  const openFrac = Math.min(1, (g.open_days_per_week || 7) / 7);
+  const dayOf = (x, d) => (x.hpd ? x.hpd * exVat * openFrac : x.month_cents / dimOf(d));
+  const monthOf = (x) => (x.hpd ? x.hpd * exVat * openFrac * dim : x.month_cents);
+  const shareOf = (x) => { let t = 0; for (let d = fromD; d < toD; d = addDays(d, 1)) t += dayOf(x, d); return t; };
   return {
-    month: MS.slice(0, 7), days_in_month: dim, days_before: daysBefore, days: daysP, days_left: daysLeft,
-    before_cents: before, period_cents: inP, month_so_far_cents: soFar, price_ex_vat_cents: exVat,
-    packages_to_come_cents: pkgP, packages_to_come_month_cents: pkgMonth,
-    future: ps > today,
+    month: MS.slice(0, 7), days_in_month: dim, days_before: daysBefore, days: len, days_left: daysLeft, period_days_left: periodLeft,
+    before_cents: before, period_cents: inP, month_cents: month, price_ex_vat_cents: exVat, future: fromD > today,
     steps: steps.map((x) => {
-      const D = x.month_cents / dim;
-      const carry = D * daysBefore - before; const target = D * daysP + carry; const left = target - inP - pkgP;
-      const monthLeft = x.month_cents - soFar - pkgMonth;
-      const perDay = daysLeft ? monthLeft / daysLeft : 0;
-      return { key: x.key, label: x.label, month_cents: x.month_cents, day_cents: Math.round(D), carry_cents: Math.round(carry),
-        target_cents: Math.round(target), left_cents: Math.round(left), month_left_cents: Math.round(monthLeft),
-        per_day_cents: Math.round(perDay), per_week_cents: Math.round(perDay * 7) };
+      const M = monthOf(x); const D = M / dim;
+      const own = len >= 28 ? M : shareOf(x);
+      const carry = len >= 28 ? 0 : D * daysBefore - before;
+      const target = own + carry; const left = target - inP;
+      const monthLeft = M - month; const perDay = daysLeft ? Math.max(0, monthLeft) / daysLeft : 0;
+      return { key: x.key, label: x.label, sub: x.sub, month_cents: Math.round(M), day_cents: Math.round(D), own_cents: Math.round(own),
+        carry_cents: Math.round(carry), target_cents: Math.round(target), left_cents: Math.round(left), month_left_cents: Math.round(monthLeft),
+        per_day_cents: Math.round(perDay), per_week_cents: Math.round(perDay * 7),
+        period_per_day_cents: periodLeft ? Math.round(Math.max(0, left) / periodLeft) : 0 };
     }),
   };
 }
@@ -115,9 +114,6 @@ function incomeOverview(now = Date.now()) {
   const years = [p.y - 1, p.y].map((y) => ({ label: String(y), ...split(localToUtc(`${y}-01-01`, 0), localToUtc(`${y + 1}-01-01`, 0)) }));
   const today = localDate(now);
   const days = Array.from({ length: 31 }, (_, i) => { const d = addDays(today, i - 30); return { label: d, ...split(localToUtc(d, 0), localToUtc(addDays(d, 1), 0)) }; });
-  for (const x of weeks) x.goals = goalTrack(x.label, addDays(x.label, 7), now);
-  for (const x of months) x.goals = goalTrack(`${x.label}-01`, addDays(localDate(x.to - 1), 1), now);
-  for (const x of days) x.goals = goalTrack(x.label, addDays(x.label, 1), now);
   return { days, weeks, months, quarters, years };
 }
 function walletStats() {
@@ -163,8 +159,8 @@ function goalSteps() {
     // break-even = operating costs + the loan repayment covered; then the owner's pay on top
     { key: 'base', label: 'Break-even', sub: `werkingskosten ${eurPlain(g.costs_base_cents)} + lening ${eurPlain(g.loan_cents || 0)}`, month_cents: g.costs_base_cents + (g.loan_cents || 0), week_cents: wk(g.costs_base_cents + (g.loan_cents || 0)) },
     { key: 'salary', label: '+ Loon', sub: 'loon voor jezelf erbij', salary_cents: g.own_salary_cents, month_cents: g.costs_salary_cents, week_cents: wk(g.costs_salary_cents) },
-    { key: 'target', label: `${g.target_hours_per_day} uur per dag`, sub: 'goede maand', month_cents: g.target_hours_per_day * exVat * g.open_days_per_month, week_cents: g.target_hours_per_day * exVat * g.open_days_per_week },
-    { key: 'ultimate', label: `${g.ultimate_hours_per_day} uur per dag`, sub: 'uitstekende maand', month_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_month, week_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_week },
+    { key: 'target', label: `${g.target_hours_per_day} uur per dag`, sub: 'goede maand', hpd: g.target_hours_per_day, month_cents: g.target_hours_per_day * exVat * g.open_days_per_month, week_cents: g.target_hours_per_day * exVat * g.open_days_per_week },
+    { key: 'ultimate', label: `${g.ultimate_hours_per_day} uur per dag`, sub: 'uitstekende maand', hpd: g.ultimate_hours_per_day, month_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_month, week_cents: g.ultimate_hours_per_day * exVat * g.open_days_per_week },
   ];
   return { g, steps, exVat, bad: { month_cents: g.bad_month_cents, week_cents: wk(g.bad_month_cents) } };
 }
@@ -199,7 +195,7 @@ function companyPackages(from, to) {
       if (!planned.has(a.id)) unplanned += (a.hw * 4) / dim;
     }
   }
-  return { net_cents: Math.round(net), vat_cents: Math.round(vat), companies: seen.size, unplanned_hours: Math.round(unplanned * 100) / 100 };
+  return { net_cents: Math.round(net), vat_cents: Math.round(vat), companies: seen.size, ids: [...seen], unplanned_hours: Math.round(unplanned * 100) / 100 };
 }
 /** Fixed company hours in the period (from the planning). */
 function companyHours(from, to) {
@@ -221,7 +217,7 @@ function earnings(from, to) {
   const pk = companyPackages(from, to);
   const plannedH = companyHours(from, to);
   const company = { net_cents: pk.net_cents, vat_cents: pk.vat_cents, planned_hours: plannedH, unplanned_hours: pk.unplanned_hours,
-    hours: Math.round((plannedH + pk.unplanned_hours) * 100) / 100, companies: pk.companies };
+    hours: Math.round((plannedH + pk.unplanned_hours) * 100) / 100, companies: pk.companies, ids: pk.ids };
   company.gross_cents = company.net_cents + company.vat_cents;
   return { private: priv, company, net_cents: priv.net_cents + company.net_cents, vat_cents: priv.vat_cents + company.vat_cents };
 }
@@ -252,19 +248,27 @@ function earningsView(kind, date, now = Date.now()) {
   // A step's mark on the bar = the hours at which the revenue reaches that step: what is booked now, plus the money
   // still missing ÷ the private hourly price (or minus the surplus). Revenue includes the company packages, so the bar,
   // its marks and the status always agree with the euro figures above.
+  const plan = goalPlan(fromD, toD, now);
   const need = (cents) => Math.max(0, booked_hours + (exVat ? (cents - totals.net_cents) / exVat : 0));
   const occupancy = { open_hours, booked_hours, private_hours: totals.private.hours, company_hours: totals.company.hours, pct: pct(booked_hours),
     price_ex_vat_cents: exVat, net_cents: totals.net_cents,
-    steps: steps.map((x) => { const c = Math.round(x[per] * scale); const h = need(c); return { key: x.key, label: x.label, cents: c, hours: Math.round(h * 10) / 10, pct: pct(h) }; }) };
+    // the marks are the plan's targets for this period (backlog of the month included), as in "Waar sta je"
+    steps: plan.steps.map((x) => { const c = Math.max(0, x.target_cents); const h = need(c); return { key: x.key, label: x.label, cents: c, hours: Math.round(h * 10) / 10, pct: pct(h) }; }) };
   // per-day status, on money as well: the day's revenue against a day's share of each step (week step ÷ 7)
-  const dayStep = (k) => steps.find((x) => x.key === k).week_cents / g.open_days_per_week;
+  const dayStep = (k) => plan.steps.find((x) => x.key === k).day_cents;
   for (const d of days) {
     const n = d.private_net_cents + d.company_net_cents; const be = dayStep('base'); const goal = dayStep('target');
     d.state = n < be ? 'bad' : n < goal * 0.95 ? 'below' : n <= goal * 1.05 ? 'on' : 'over';
     d.net_cents = n;
   }
-  return { kind, from: fromD, to: addDays(toD, -1), label, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals, occupancy,
-    steps: steps.map((x) => ({ key: x.key, label: x.label, sub: x.sub, cents: Math.round(x[per] * scale) })),
+  // who: private bookings (count) and the companies whose package counts in this period (one package each)
+  const A = localToUtc(fromD, 0); const Z = localToUtc(toD, 0);
+  totals.private.bookings = get("SELECT COUNT(*) n FROM reservations WHERE status='confirmed' AND type != 'blocked' AND start_at >= ? AND start_at < ?", A, Z).n;
+  totals.company.list = totals.company.ids.length ? all(`SELECT a.id, a.name, p.name package, p.hours_per_week FROM corporate_accounts a JOIN corporate_packages p ON p.id=a.package_id
+    WHERE a.id IN (${totals.company.ids.map(() => '?').join(',')}) ORDER BY a.name`, ...totals.company.ids) : [];
+  delete totals.company.ids;
+  return { kind, from: fromD, to: addDays(toD, -1), label, plan, current: localToUtc(fromD, 0) <= now && now < localToUtc(toD, 0), days, totals, occupancy,
+    steps: plan.steps.map((x) => ({ key: x.key, label: x.label, sub: x.sub, cents: Math.max(0, x.target_cents) })),
     bad_cents: Math.round(bad[per] * scale) };
 }
 /** For the running period: revenue on the days before today and on today itself, to see whether you are on schedule. */
