@@ -124,7 +124,7 @@ The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT*
 3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
 4. 10 rented hours per day (ultimate goal)
 
-Every step also shows its average in hours per day (amount ÷ price excl. VAT ÷ rental days). For the running week or month, each step not yet reached shows what is missing in euros and hours, and the extra hours per day to book in the days that are left (today included); the *Volgende stap* box says what to aim for per day.
+Every step also shows its average in hours per day (amount ÷ price excl. VAT ÷ rental days). For the running week or month, each step not yet reached shows what is missing in euros and hours, and the extra hours per day to book in the days that are left (today included); the *Volgende stap* box says what to aim for per day. The goal bar itself shows, inside or right after the gold fill, the current average in hours per day (revenue ÷ price excl. VAT ÷ rental days, so it lines up with the marks) and what to aim for: the next step in hours per day and the extra hours per day for the days left.
 
 Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.357), Break-even (≥ €3.242), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
 

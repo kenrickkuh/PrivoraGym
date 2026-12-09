@@ -75,7 +75,7 @@ function drawGoalPeriod(G, kind, i) {
   const perDay = (x) => x[unit] / hp / openDays;
   const left = w.days_left || 0;
   const extra = (x) => { const miss = Math.max(0, x[unit] - v) / hp; return { hours: miss, day: left ? miss / left : 0 }; };
-  const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}</span></div>`;
+  const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}${x.key === 'base' || x.key === 'salary' ? ` · ${h1(perDay(x))} u/dag` : ''}</span></div>`;
   el.innerHTML = `<div class="period-toggle" role="tablist"><button data-k="week" class="${kind === 'week' ? 'on' : ''}">Week</button><button data-k="month" class="${kind === 'month' ? 'on' : ''}">Maand</button></div>
     <div class="goals-top">
     <div class="goals-now">
@@ -89,7 +89,16 @@ function drawGoalPeriod(G, kind, i) {
     </div>
     <div class="goals-scale">
       <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map(lbl).join('')}</div>
-      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${S.map((x) => `<span class="mk ${v >= x[unit] ? 'hit' : ''}" style="left:${pos(x[unit])}"></span>`).join('')}</div>
+      <div class="goals-track"><i class="fill-done" style="width:${pos(v)}"></i>${(() => {
+        // in the bar: where you are now as an average per day, and right after it what to aim for in the days left
+        const nowH = v / hp / openDays; const inside = v / top > 0.32;
+        const now = `${w.current ? 'Nu ' : ''}gemiddeld <b>${h1(nowH)} u/dag</b>`;
+        const e = next && w.current ? extra(next) : null;
+        const aim = e ? `→ streef naar <b>${h1(perDay(next))} u/dag</b> · nog <b>+${h1(e.day)} u/dag</b> de komende ${left} ${left === 1 ? 'dag' : 'dagen'}` : '';
+        // fill wide enough: "now" inside the gold, the aim right after it; otherwise both together right after the fill
+        return inside ? `<span class="gt-now in" style="right:calc(100% - ${pos(v)} + 10px)">${now}</span>${aim ? `<span class="gt-aim" style="left:calc(${pos(v)} + 10px);max-width:calc(100% - ${pos(v)} - 20px)">${aim}</span>` : ''}`
+          : `<span class="gt-aim" style="left:calc(${pos(v)} + 10px);max-width:calc(100% - ${pos(v)} - 20px)"><span class="gt-now-o">${now}</span>${aim ? ` ${aim}` : ''}</span>`;
+      })()}${S.map((x) => `<span class="mk ${v >= x[unit] ? 'hit' : ''}" style="left:${pos(x[unit])}"></span>`).join('')}</div>
       <div class="goals-labels below">${S.filter((x, k) => k % 2 === 1).map(lbl).join('')}</div>
       <div class="goals-axis"><span>€ 0</span><span>${per}, excl. btw</span></div>
     </div></div>
