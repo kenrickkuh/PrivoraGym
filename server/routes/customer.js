@@ -40,7 +40,7 @@ r.get('/availability/range', (req, res) => {
     const a = B.getAvailability(d, req.user?.id);
     out.push({
       date: d, closed: a.closed,
-      available: a.slots.filter((s) => s.status === 'available').length,
+      available: (a.halves || a.slots).filter((s) => s.status === 'available').length,
       joinable: a.slots.filter((s) => s.status === 'joinable').length,
       mine: a.slots.filter((s) => s.status === 'mine').length,
     });
@@ -166,11 +166,11 @@ r.post('/me/push-subscription', wrap(async (req, res) => {
 // ---------------------------------------------------------------- bookings
 r.post('/bookings/quote', wrap(async (req, res) => {
   const b = req.body || {};
-  res.json({ quote: B.quote(req.user, { start_at: Number(b.start_at), type: b.type, reservation_id: b.reservation_id ? Number(b.reservation_id) : null, code: b.code, use_corporate: !!b.use_corporate }), wallet_balance_cents: W.balance(req.user.id) });
+  res.json({ quote: B.quote(req.user, { start_at: Number(b.start_at), type: b.type, reservation_id: b.reservation_id ? Number(b.reservation_id) : null, code: b.code, use_corporate: !!b.use_corporate, duration_minutes: b.duration_minutes }), wallet_balance_cents: W.balance(req.user.id) });
 }));
 r.post('/bookings', A.rateLimit('book', 30, 60e3), wrap(async (req, res) => {
   const b = req.body || {};
-  res.status(201).json(await B.createBooking(req.user, { start_at: Number(b.start_at), type: b.type, code: b.code, use_corporate: !!b.use_corporate }));
+  res.status(201).json(await B.createBooking(req.user, { start_at: Number(b.start_at), type: b.type, code: b.code, use_corporate: !!b.use_corporate, duration_minutes: b.duration_minutes }));
 }));
 r.post('/bookings/:id/join', A.rateLimit('book', 30, 60e3), wrap(async (req, res) => {
   res.status(201).json(await B.joinShared(req.user, Number(req.params.id), { code: req.body?.code }));

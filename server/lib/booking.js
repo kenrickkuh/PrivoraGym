@@ -41,6 +41,29 @@ function daySlots(dateStr) {
   return out;
 }
 
+/** Start times for customers: every step (half hour) within the opening hours; each cell is one step long. */
+function halfCells(dateStr) {
+  const hours = getSetting('opening_hours')[weekdayOf(dateStr)];
+  const b = getSetting('booking'); const step = b.step_minutes || 30;
+  if (!hours || hours.closed) return [];
+  const out = [];
+  for (let m = hm(hours.open); m + step <= hm(hours.close); m += step) {
+    const start = localToUtc(dateStr, m);
+    out.push({ start_at: start, end_at: start + step * 60000, time: localTime(start) });
+  }
+  return out;
+}
+/** A valid booking length in minutes: at least the minimum, at most the maximum, in steps (1 h, 1.5 h, 2 h, ...). */
+function bookingMinutes(v) {
+  const b = getSetting('booking'); const step = b.step_minutes || 30;
+  const n = v == null || v === '' ? b.duration_minutes : Number(v);
+  const max = b.max_duration_minutes || b.duration_minutes;
+  if (!Number.isInteger(n) || n < b.duration_minutes || n > max || n % step) {
+    fail(400, `Choose a duration from ${b.duration_minutes / 60} h up to ${max / 60} h, in steps of ${step} minutes`, 'invalid_duration');
+  }
+  return n;
+}
+
 function overlapping(start, end) {
   return all(`SELECT * FROM reservations WHERE status IN ${ACTIVE} AND start_at < ? AND end_at > ?`, end, start);
 }
@@ -66,29 +89,44 @@ function getAvailability(dateStr, userId) {
     FROM reservations r WHERE r.status IN ${ACTIVE} AND r.start_at < ? AND r.end_at > ?`, dayEnd, dayStart);
   const mine = userId ? new Set(all(`SELECT reservation_id FROM reservation_participants WHERE user_id=? AND status IN ${ACTIVE}`, userId).map((r) => r.reservation_id)) : new Set();
 
+  const statusOf = (s) => {
+    const r = res.find((x) => x.start_at < s.end_at && x.end_at > s.start_at);
+    const base = { ...s, price_cents: price };
+    const rs = r ? { res_start_at: r.start_at, res_end_at: r.end_at, first: r.start_at >= s.start_at } : {};
+    if (s.start_at <= now + b.min_notice_minutes * 60000) {
+      if (r && mine.has(r.id)) return { ...base, ...rs, status: 'mine', reservation_id: r.id, type: r.type };
+      return { ...base, status: 'past' };
+    }
+    if (s.start_at > horizonEnd) return { ...base, status: 'unavailable' };
+    if (!r) return { ...base, status: 'available' };
+    if (mine.has(r.id)) return { ...base, ...rs, status: 'mine', reservation_id: r.id, type: r.type, participants: r.n, capacity: r.capacity };
+    if (r.type !== 'shared') return { ...base, ...rs, status: 'booked', type: r.type };
+    if (r.status !== 'confirmed') return { ...base, ...rs, status: 'booked', type: 'shared' };
+    if (r.n >= r.capacity) return { ...base, ...rs, status: 'full', type: 'shared', participants: r.n, capacity: r.capacity };
+    if (r.start_at - b.shared_join_cutoff_minutes * 60000 <= now) return { ...base, ...rs, status: 'booked', type: 'shared' };
+    const shares = splitCents(r.price_cents, r.n + 1);
+    return { ...base, ...rs, status: 'joinable', type: 'shared', reservation_id: r.id, participants: r.n, capacity: r.capacity,
+      spaces_left: r.capacity - r.n, join_price_cents: shares[r.n], price_cents: r.price_cents };
+  };
+  // half-hour cells: what a customer can start where, and for how long at most (free cells in a row, up to the maximum)
+  const step = b.step_minutes || 30; const maxMin = b.max_duration_minutes || b.duration_minutes;
+  const halves = halfCells(dateStr).map(statusOf);
+  for (let i = halves.length - 1; i >= 0; i--) {
+    const h = halves[i];
+    if (h.status !== 'available') continue;
+    const nx = halves[i + 1];
+    h.run_minutes = step + (nx && nx.status === 'available' && nx.start_at === h.end_at ? nx.run_minutes : 0);
+  }
+  for (const h of halves) {
+    if (h.status !== 'available') continue;
+    h.max_minutes = Math.min(maxMin, h.run_minutes); delete h.run_minutes;
+    if (h.max_minutes < b.duration_minutes) h.status = 'short'; // free, but too short a gap for the minimum booking
+  }
   return {
     date: dateStr, closed: false, price_cents: price, vat_rate_bp: vatBp, duration_minutes: b.duration_minutes,
-    max_participants: b.max_participants,
-    slots: slots.map((s) => {
-      const r = res.find((x) => x.start_at < s.end_at && x.end_at > s.start_at);
-      const base = { ...s, price_cents: price };
-      if (s.start_at <= now + b.min_notice_minutes * 60000) {
-        if (r && mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type };
-        return { ...base, status: 'past' };
-      }
-      if (s.start_at > horizonEnd) return { ...base, status: 'unavailable' };
-      if (!r) return { ...base, status: 'available' };
-      if (mine.has(r.id)) return { ...base, status: 'mine', reservation_id: r.id, type: r.type, participants: r.n, capacity: r.capacity };
-      if (r.type !== 'shared') return { ...base, status: 'booked', type: r.type };
-      if (r.status !== 'confirmed') return { ...base, status: 'booked', type: 'shared' }; // host still paying
-      if (r.n >= r.capacity) return { ...base, status: 'full', type: 'shared', participants: r.n, capacity: r.capacity };
-      if (s.start_at - b.shared_join_cutoff_minutes * 60000 <= now) return { ...base, status: 'booked', type: 'shared' };
-      const shares = splitCents(r.price_cents, r.n + 1);
-      return {
-        ...base, status: 'joinable', type: 'shared', reservation_id: r.id, participants: r.n, capacity: r.capacity,
-        spaces_left: r.capacity - r.n, join_price_cents: shares[r.n], price_cents: r.price_cents,
-      };
-    }),
+    step_minutes: step, max_duration_minutes: maxMin, hour_price_cents: getSetting('pricing').hourly_price_cents,
+    max_participants: b.max_participants, halves,
+    slots: slots.map(statusOf),
   };
 }
 
@@ -103,7 +141,8 @@ function openSessions(userId, days = 14) {
     .map((r) => {
       const isMine = userId ? !!get(`SELECT 1 FROM reservation_participants WHERE reservation_id=? AND user_id=? AND status IN ${ACTIVE}`, r.id, userId) : false;
       return {
-        reservation_id: r.id, start_at: r.start_at, end_at: r.end_at, date: localDate(r.start_at), time: localTime(r.start_at),
+        reservation_id: r.id, start_at: r.start_at, end_at: r.end_at, date: localDate(r.start_at), time: localTime(r.start_at), end_time: localTime(r.end_at),
+        duration_minutes: Math.round((r.end_at - r.start_at) / 60000),
         participants: r.n, capacity: r.capacity, spaces_left: r.capacity - r.n, price_cents: r.price_cents,
         join_price_cents: splitCents(r.price_cents, r.n + 1)[r.n], mine: isMine,
       };
@@ -111,13 +150,18 @@ function openSessions(userId, days = 14) {
 }
 
 // ------------------------------------------------------------------ validation helpers
-function assertBookableSlot(startAt) {
+/** A customer booking: starts on the half-hour grid, lasts `minutes`, and every half hour of it is within opening hours. */
+function assertBookableSlot(startAt, minutesIn) {
   const b = getSetting('booking');
   const now = Date.now();
   if (!Number.isFinite(startAt)) fail(400, 'Invalid start time');
-  const date = localDate(startAt);
-  const slot = daySlots(date).find((s) => s.start_at === startAt);
-  if (!slot) fail(400, 'This time is outside opening hours or not on the booking grid', 'invalid_slot');
+  const minutes = bookingMinutes(minutesIn); const step = (b.step_minutes || 30) * 60000;
+  const cache = {};
+  const cellAt = (t) => { const d = localDate(t); cache[d] ||= halfCells(d); return cache[d].find((s) => s.start_at === t); };
+  for (let t = startAt; t < startAt + minutes * 60000; t += step) {
+    if (!cellAt(t)) fail(400, 'This time is outside opening hours or not on the booking grid', 'invalid_slot');
+  }
+  const slot = { start_at: startAt, end_at: startAt + minutes * 60000, minutes };
   if (startAt <= now + b.min_notice_minutes * 60000) fail(400, 'This time slot has already started or is too soon', 'slot_past');
   if (startAt > now + b.horizon_days * 864e5) fail(400, `Bookings can be made up to ${b.horizon_days} days ahead`, 'slot_horizon');
   return slot;
@@ -138,8 +182,9 @@ function assertNoPersonalClash(userId, start, end, exceptReservation) {
  * Price breakdown for creating or joining a session. Pure read: used for display AND recomputed
  * inside the booking transaction, so the customer always pays exactly what the server calculates.
  */
-function quote(user, { start_at, type, reservation_id, code, use_corporate }) {
+function quote(user, { start_at, type, reservation_id, code, use_corporate, duration_minutes }) {
   const vatBp = getSetting('pricing').vat_rate_bp;
+  const minutes = reservation_id ? null : bookingMinutes(duration_minutes);
   let gross; let participantsAfter = 1; let res = null; let mode;
   if (reservation_id) {
     mode = 'join';
@@ -152,10 +197,11 @@ function quote(user, { start_at, type, reservation_id, code, use_corporate }) {
   } else {
     mode = 'create';
     if (!['private', 'shared'].includes(type)) fail(400, 'Choose private or shared training');
-    gross = slotPriceCents();
+    gross = slotPriceCents(minutes);
   }
   const result = {
-    mode, type, slot_price_cents: res ? res.price_cents : slotPriceCents(), participants_after: participantsAfter,
+    mode, type, slot_price_cents: res ? res.price_cents : gross, participants_after: participantsAfter,
+    duration_minutes: res ? Math.round((res.end_at - res.start_at) / 60000) : minutes,
     capacity: res ? res.capacity : (type === 'shared' ? getSetting('booking').max_participants : 1),
     share_cents: gross, discount_cents: 0, discount: null, corporate: null, vat_rate_bp: vatBp,
   };
@@ -199,11 +245,11 @@ async function createBooking(user, input, opts = {}) {
   const type = input.type;
   if (!opts.admin) assertUserCanBook(user);
   const pending = tx(() => {
-    const slot = assertBookableSlot(startAt);
+    const slot = assertBookableSlot(startAt, input.duration_minutes);
     const clash = overlapping(slot.start_at, slot.end_at);
     if (clash.length) fail(409, 'Sorry — this time slot was just taken. Please choose another time.', 'slot_taken');
     assertNoPersonalClash(user.id, slot.start_at, slot.end_at);
-    const q = quote(user, { start_at: startAt, type, code: opts.complimentary ? null : input.code, use_corporate: input.use_corporate });
+    const q = quote(user, { start_at: startAt, type, code: opts.complimentary ? null : input.code, use_corporate: input.use_corporate, duration_minutes: slot.minutes });
     if (q.corporate && !q.corporate.sufficient) fail(409, `Not enough company hours left this week (${(q.corporate.minutes_available / 60).toFixed(1)} h available).`, 'corporate_balance');
     const b = getSetting('booking');
     const now = Date.now();
@@ -583,7 +629,7 @@ function moveReservation(actor, reservationId, newStartAt) {
   tx(() => {
     const r = get('SELECT * FROM reservations WHERE id=?', reservationId);
     if (!r || !['pending', 'confirmed'].includes(r.status)) fail(404, 'Active reservation not found');
-    const slot = assertBookableSlot(Number(newStartAt));
+    const slot = assertBookableSlot(Number(newStartAt), Math.round((r.end_at - r.start_at) / 60000));
     const clash = overlapping(slot.start_at, slot.end_at).filter((x) => x.id !== r.id);
     if (clash.length) fail(409, 'The new time overlaps another reservation', 'slot_taken');
     for (const p of all(`SELECT user_id FROM reservation_participants WHERE reservation_id=? AND status IN ${ACTIVE}`, r.id)) {

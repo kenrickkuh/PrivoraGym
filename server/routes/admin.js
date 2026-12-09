@@ -54,6 +54,53 @@ function revenueBetween(from, to) {
  * received (incl. VAT) = VAT to pay to the tax office + income excl. VAT (the owner's money). Per week, month,
  * quarter (VAT return) and year, with previous periods to browse.
  */
+/**
+ * Goals for a day, week or month of the income overview, always measured against the MONTH (reference month = the
+ * month of the day, of the week's Thursday, or the month itself). Money is this panel's basis excl. VAT: bookings on
+ * the day they are paid (minus credit notes) + each company's package spread over the days of the month.
+ * Per step: the month amount ÷ the days of the month is the daily share. The days (or weeks) of the month before the
+ * period should have brought their shares: what they brought less or more carries over (backlog or surplus), so the
+ * period's target = its own shares + the backlog. Plus what is still needed per day and per week for the rest of the month.
+ */
+function goalTrack(fromD, toD, now = Date.now()) {
+  const { steps, exVat } = goalSteps();
+  const len = Math.round((Date.parse(toD) - Date.parse(fromD)) / 864e5);
+  const refD = len >= 28 ? fromD : len === 7 ? addDays(fromD, 3) : fromD;
+  const MS = `${refD.slice(0, 7)}-01`; const y = +MS.slice(0, 4); const m = +MS.slice(5, 7);
+  const ME = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  const dim = Math.round((Date.parse(ME) - Date.parse(MS)) / 864e5);
+  const today = localDate(now); const tomorrow = addDays(today, 1);
+  const minD = (a, b) => (a < b ? a : b); const maxD = (a, b) => (a > b ? a : b);
+  const netOn = (a, b) => { // [a, b) as local dates, never past today
+    const e = minD(b, tomorrow); if (e <= a) return 0;
+    const A = localToUtc(a, 0); const B = localToUtc(e, 0);
+    const L = salesLines(A, B).filter((x) => x.kind !== 'company');
+    return sumLines(L).net_cents + companyPackages(A, B).net_cents;
+  };
+  const ps = maxD(fromD, MS); const pe = minD(toD, ME);
+  const days = (a, b) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 864e5));
+  const daysBefore = days(MS, ps); const daysP = days(ps, pe);
+  const before = netOn(MS, ps); const inP = netOn(ps, pe); const soFar = netOn(MS, ME);
+  // package money still to come (certain): the companies' shares of the days after today
+  const pkgAfter = (a, b) => { const st = maxD(a, tomorrow); return b > st ? companyPackages(localToUtc(st, 0), localToUtc(b, 0)).net_cents : 0; };
+  const pkgP = pkgAfter(ps, pe); const pkgMonth = pkgAfter(MS, ME);
+  const daysLeft = today >= ME ? 0 : days(maxD(today, MS), ME);
+  return {
+    month: MS.slice(0, 7), days_in_month: dim, days_before: daysBefore, days: daysP, days_left: daysLeft,
+    before_cents: before, period_cents: inP, month_so_far_cents: soFar, price_ex_vat_cents: exVat,
+    packages_to_come_cents: pkgP, packages_to_come_month_cents: pkgMonth,
+    future: ps > today,
+    steps: steps.map((x) => {
+      const D = x.month_cents / dim;
+      const carry = D * daysBefore - before; const target = D * daysP + carry; const left = target - inP - pkgP;
+      const monthLeft = x.month_cents - soFar - pkgMonth;
+      const perDay = daysLeft ? monthLeft / daysLeft : 0;
+      return { key: x.key, label: x.label, month_cents: x.month_cents, day_cents: Math.round(D), carry_cents: Math.round(carry),
+        target_cents: Math.round(target), left_cents: Math.round(left), month_left_cents: Math.round(monthLeft),
+        per_day_cents: Math.round(perDay), per_week_cents: Math.round(perDay * 7) };
+    }),
+  };
+}
 function incomeOverview(now = Date.now()) {
   const p = parts(now); const pad = (n) => String(n).padStart(2, '0');
   // bookings on the day they are paid (as in Finance); a company's invoice in the month its billing period mostly
@@ -68,6 +115,9 @@ function incomeOverview(now = Date.now()) {
   const years = [p.y - 1, p.y].map((y) => ({ label: String(y), ...split(localToUtc(`${y}-01-01`, 0), localToUtc(`${y + 1}-01-01`, 0)) }));
   const today = localDate(now);
   const days = Array.from({ length: 31 }, (_, i) => { const d = addDays(today, i - 30); return { label: d, ...split(localToUtc(d, 0), localToUtc(addDays(d, 1), 0)) }; });
+  for (const x of weeks) x.goals = goalTrack(x.label, addDays(x.label, 7), now);
+  for (const x of months) x.goals = goalTrack(`${x.label}-01`, addDays(localDate(x.to - 1), 1), now);
+  for (const x of days) x.goals = goalTrack(x.label, addDays(x.label, 1), now);
   return { days, weeks, months, quarters, years };
 }
 function walletStats() {
@@ -345,7 +395,7 @@ r.post('/bookings', wrap(async (req, res) => {
   const user = A.loadUser(Number(b.user_id));
   if (!user) fail(404, 'Customer not found');
   const mode = ['wallet', 'manual', 'complimentary'].includes(b.payment) ? b.payment : 'wallet';
-  const out = await B.createBooking(user, { start_at: Number(b.start_at), type: b.type, code: b.code }, {
+  const out = await B.createBooking(user, { start_at: Number(b.start_at), type: b.type, code: b.code, duration_minutes: b.duration_minutes }, {
     admin: true, actorId: req.user.id, adminPayment: mode, complimentary: mode === 'complimentary', notes: clean(b.notes, 500) || null,
   });
   audit(req.user.id, 'admin.create_booking', 'reservation', out.reservation.id, { mode, user: user.id });
@@ -402,7 +452,7 @@ r.get('/week', (req, res) => {
         (SELECT COUNT(*) FROM reservation_participants p WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed')) participants,
         (SELECT pr.first_name || ' ' || pr.last_name FROM reservation_participants p JOIN customer_profiles pr ON pr.user_id=p.user_id WHERE p.reservation_id=r.id AND p.status IN ('pending','confirmed') ORDER BY p.is_host DESC LIMIT 1) host
       FROM reservations r WHERE r.status IN ('pending','confirmed') AND r.start_at < ? AND r.end_at > ?`, slots[slots.length - 1].end_at, slots[0].start_at);
-    return { date, closed: false, slots: slots.map((s) => ({ ...s, past: s.start_at <= now, reservation: res2.find((x) => x.start_at < s.end_at && x.end_at > s.start_at) || null })) };
+    return { date, closed: false, slots: slots.map((s) => { const xs = res2.filter((x) => x.start_at < s.end_at && x.end_at > s.start_at).sort((a, b) => a.start_at - b.start_at); return { ...s, past: s.start_at <= now, reservation: xs[0] || null, reservations: xs }; }) };
   });
   res.json({ start, days, companies: companiesWithHours() });
 });

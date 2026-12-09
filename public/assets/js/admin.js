@@ -256,6 +256,30 @@ function coLine(c) {
   if (L.length <= 3) return L.map((x) => `${esc(x.name)} · ${esc(x.package)}${extra(x)}`).join(' · ');
   return `${L.length} bedrijven · ${c.packages.map((p) => `${p.n} × ${esc(p.name)}`).join(' · ')}`;
 }
+/** Copies each column header onto its cells (data-l), so on a phone every row can show as a card with labels. */
+const labelCells = (head, rows) => { const L = [...head.matchAll(/<th[^>]*>(.*?)<\/th>/g)].map((m) => m[1].replace(/"/g, '&quot;')); return rows.replace(/<tr>(.*?)<\/tr>/gs, (_, tr) => { let k = 0; return `<tr>${tr.replace(/<td/g, () => `<td data-l="${L[k++] || ''}"`)}</tr>`; }); };
+/** Goals in the income panel: per step what this day / week / month should bring, measured against the month, with backlog or surplus. */
+function incGoals(kind, x) {
+  const G = x.goals; if (!G || !['days', 'weeks', 'months'].includes(kind)) return '';
+  const hp = G.price_ex_vat_cents || 1; const u = (c) => `${nlNum(Math.round((Math.abs(c) / hp) * 10) / 10)} u`;
+  const money = (c, sub = '') => `<span class="gm"><b>${eur(Math.abs(c), { round: true })}</b><small>${u(c)}${sub}</small></span>`;
+  const tol = 50; // within 50 cents counts as exactly on schedule
+  const back = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>achter</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>over</em></span>` : '<span class="muted">op schema</span>');
+  const left = (c) => (c > tol ? `<span class="g-neg">${money(c)}<em>nog te halen</em></span>` : c < -tol ? `<span class="g-pos">${money(c)}<em>te veel</em></span>` : '<span class="g-pos">precies gehaald</span>');
+  const monthName = fmt.month(dateNoon(`${G.month}-01`));
+  const cur = x.current; const unitTxt = kind === 'days' ? (cur ? 'vandaag' : 'die dag') : kind === 'weeks' ? (cur ? 'deze week' : 'die week') : (cur ? 'deze maand' : 'die maand');
+  const rest = (st) => (G.days_left ? (st.month_left_cents > tol ? `<span class="gm"><span>${eur(st.per_day_cents, { round: true })} <i>per dag</i> <small>${u(st.per_day_cents)}</small></span><span>${eur(st.per_week_cents, { round: true })} <i>per week</i> <small>${u(st.per_week_cents)}</small></span></span>` : '<span class="g-pos">maanddoel al binnen</span>') : '<span class="muted">maand voorbij</span>');
+  const head = kind === 'months'
+    ? `<th>Doel</th><th class="r">Maand</th><th class="r">Gehaald tot nu</th><th class="r">Zeker nog (pakketten)</th><th class="r">Nog te halen</th><th class="r">Rest van de maand</th>`
+    : `<th>Doel</th><th class="r">Per dag</th><th class="r">${kind === 'days' ? 'Vorige dagen' : 'Vorige weken'}</th><th class="r">Doel ${unitTxt}</th><th class="r">Gehaald ${unitTxt}</th><th class="r">${cur ? 'Nog' : 'Resultaat'} ${unitTxt}</th><th class="r">Rest van de maand</th>`;
+  const rows = G.steps.map((st) => kind === 'months'
+    ? `<tr><td>${esc(st.label)}</td><td class="r">${money(st.month_cents)}</td><td class="r">${money(G.month_so_far_cents)}</td><td class="r">${money(G.packages_to_come_month_cents)}</td><td class="r">${left(st.month_left_cents)}</td><td class="r g-rest">${rest(st)}</td></tr>`
+    : `<tr><td>${esc(st.label)}</td><td class="r">${money(st.day_cents)}</td><td class="r">${G.days_before ? back(st.carry_cents) : '<span class="muted">—</span>'}</td><td class="r">${money(Math.max(0, st.target_cents))}</td><td class="r">${money(G.period_cents + G.packages_to_come_cents)}</td><td class="r">${left(st.left_cents)}</td><td class="r g-rest">${rest(st)}</td></tr>`).join('');
+  return `<div class="inc-goals"><div class="row between" style="flex-wrap:wrap;gap:8px"><span class="panel-title" style="font-size:12px">Doelen · ten opzichte van ${esc(monthName)}</span>
+      <span class="muted tiny">${G.days_left ? `nog ${G.days_left} ${G.days_left === 1 ? 'dag' : 'dagen'} in de maand (incl. vandaag)` : ''}</span></div>
+    <div class="table-wrap" style="border:0"><table class="table inc-goal-table"><thead><tr>${head}</tr></thead><tbody>${labelCells(head, rows)}</tbody></table></div>
+    <p class="muted tiny" style="margin:8px 0 0">Excl. btw. Het maanddoel wordt verdeeld over de ${G.days_in_month} dagen van de maand. Wat de vorige ${kind === 'weeks' ? 'weken' : 'dagen'} te weinig brachten komt bij het doel ${unitTxt}; wat ze te veel brachten gaat ervan af. Bedrijfspakketten tellen per dag mee (pakketprijs ÷ dagen van de maand), ook de dagen die nog komen: dat geld is zeker. Uren = bedrag ÷ ${eur(hp)} (uurprijs excl. btw).</p></div>`;
+}
 function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
   const el = $('#income'); if (!el) return;
   const list = I[kind]; const x = list[i];
@@ -273,6 +297,7 @@ function drawIncome(I, kind = 'months', i = I[kind].length - 1) {
       ${row('Bedrijven', `${coLine(x.corporate)} · ${nlNum(Math.round(x.corporate.hours * 10) / 10)} u pakketuren${x.corporate.n ? ` · ${x.corporate.paid_gross_cents >= x.corporate.gross_cents ? 'alles betaald' : `${eur(x.corporate.paid_gross_cents)} al betaald`}` : ''}`, x.corporate)}
       ${row('<b style="font-weight:500">Totaal</b>', '', x.total, 'inc-total')}
     </tbody></table></div>
+    ${incGoals(kind, x)}
     <p class="muted tiny" style="margin:10px 0 0">Boekingen op de dag van betaling, terugbetalingen eraf. Een bedrijf telt één keer per maand: met de factuur waarvan de periode vooral in die maand valt (ook als de volgende factuur al vooraf gemaakt is). In Financiën staan facturen op hun factuurdatum, zoals de btw-aangifte vraagt. Opwaarderingen van tegoed tellen pas mee als er mee geboekt wordt. Laat je btw-aangifte nakijken door je boekhouder.</p>`;
   el.querySelectorAll('[data-ik]').forEach((b) => b.onclick = () => drawIncome(I, b.dataset.ik));
   el.querySelectorAll('[data-step]').forEach((b) => b.onclick = () => drawIncome(I, kind, i + Number(b.dataset.step)));
@@ -459,6 +484,12 @@ async function weekCalendar(_, q) {
     const s = cellOf(d, t); if (!s) return '<div class="wc wc-closed"></div>';
     const x = s.reservation;
     if (!x) return s.past ? '<div class="wc wc-past"></div>' : `<div class="wc wc-free" data-free="${s.start_at}" title="Vrij · klik of sleep om te selecteren"></div>`;
+    // bookings per half hour: an hour can hold two bookings (e.g. 20:00–21:30 and 21:30–22:30), or a booking for part of it
+    const rng = (y) => `${fmt.time(y.start_at)}–${fmt.time(y.end_at)}`;
+    const part = (y) => y.start_at > s.start_at || y.end_at < s.end_at;
+    if ((s.reservations || []).length > 1 || (x.type !== 'blocked' && part(x))) {
+      return `<div class="wc wc-split">${(s.reservations || [x]).map((y) => `<a class="wc-mini wc-${y.type === 'blocked' ? (y.company ? 'company' : 'blocked') : y.type}" href="${y.type === 'blocked' ? (y.company ? `#/corporate/${y.corporate_account_id}/plan` : '#/blocks') : `#/bookings/${y.id}`}" title="${esc(y.host || y.company || y.reference)} · ${rng(y)}"><span>${y.type === 'shared' ? `Open ${y.participants}/${y.capacity}` : esc((y.company || y.host || 'Privé').split(' ')[0])}</span><small>${rng(y)}</small></a>`).join('')}</div>`;
+    }
     if (x.type === 'blocked') {
       const lbl = x.company ? esc(x.company) : (x.notes && !['Blocked', 'Reserved for company'].includes(x.notes) ? esc(x.notes) : 'Geblokkeerd');
       if (x.company) return `<a class="wc wc-company ${s.past ? 'wc-pastx' : ''}" href="#/corporate/${x.corporate_account_id}/plan" title="Vaste uren ${esc(x.company)} · staat vast tot het bedrijf opzegt · klik om de vaste uren te wijzigen">${x.recurring_id ? '<i class="wc-rep">↻</i>' : ''}<span>${lbl}</span></a>`;

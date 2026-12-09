@@ -590,6 +590,16 @@ test('income overview: individual + companies = total, VAT split per period', as
   assert.equal((await admin('POST', `/api/admin/corporate/accounts/${id}/renew`)).status, 200);
   const o2 = (await admin('GET', '/api/admin/overview')).body;
   for (const m of o2.income.months) for (const c of m.corporate.companies) assert.ok(c.invoices <= 1, `${m.label} ${c.name} ${c.invoices}`);
+  // goals against the month: backlog carries over, what is left = target − achieved − package money still to come
+  for (const [k, x] of [['days', o2.income.days.at(-1)], ['weeks', o2.income.weeks.at(-1)], ['months', o2.income.months.at(-1)]]) {
+    const G = x.goals; assert.ok(G && G.steps.length === 4, k);
+    for (const st of G.steps) {
+      assert.ok(Math.abs(st.day_cents * G.days_in_month - st.month_cents) <= G.days_in_month, `${k} daily share`);
+      assert.ok(Math.abs(st.left_cents - (st.target_cents - G.period_cents - G.packages_to_come_cents)) <= 1, `${k} left`);
+      assert.ok(Math.abs(st.month_left_cents - (st.month_cents - G.month_so_far_cents - G.packages_to_come_month_cents)) <= 1, `${k} month left`);
+      if (G.days_left) assert.ok(Math.abs(st.per_week_cents - st.per_day_cents * 7) <= 7, `${k} per week`);
+    }
+  }
   const months = o2.income.months.filter((m) => m.corporate.companies.some((c) => c.name === 'Once BV'));
   assert.ok(months.length >= 1);
 });
@@ -761,4 +771,38 @@ test('accounting: sales journal, VAT grids, money, wallet and CSV for a period',
   const csv = await admin('GET', `/api/admin/accounting?kind=year&date=${today}&format=csv`);
   assert.equal(csv.status, 200);
   assert.match(String(csv.body), /Datum;Document;Soort;Klant/);
+});
+
+test('duration: 1 h minimum, then per half hour; price pro rata (1.5 h = €60), half-hour start times', async () => {
+  const c = await newCustomer('Hal', 'hal@example.com');
+  await topup(c, 20000);
+  const d2 = util.addDays(date, 1); const t = (h) => util.localToUtc(d2, h * 60);
+  // invalid durations
+  for (const m of [30, 45, 75]) assert.equal((await c('POST', '/api/bookings/quote', { start_at: t(20), type: 'private', duration_minutes: m })).status, 400, `duration ${m}`);
+  let q = await c('POST', '/api/bookings/quote', { start_at: t(20), type: 'private', duration_minutes: 90 });
+  assert.equal(q.body.quote.total_cents, 6000);
+  assert.equal(q.body.quote.duration_minutes, 90);
+  q = await c('POST', '/api/bookings/quote', { start_at: t(20), type: 'private', duration_minutes: 120 });
+  assert.equal(q.body.quote.total_cents, 8000);
+  // book 20:00–21:30
+  let r = await c('POST', '/api/bookings', { start_at: t(20), type: 'private', duration_minutes: 90 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const res = get('SELECT * FROM reservations WHERE start_at=?', t(20));
+  assert.equal(res.end_at - res.start_at, 90 * 60000);
+  assert.equal(res.price_cents, 6000);
+  // 21:00 is taken, 21:30 is free again; 19:30 is a free half hour but too short for 1 h before 20:00
+  const a = booking.getAvailability(d2, null);
+  const half = (h) => a.halves.find((x) => x.start_at === t(h));
+  assert.equal(half(21).status, 'booked');
+  assert.equal(half(21.5).status, 'available');
+  assert.equal(half(19.5).status, 'short');
+  assert.equal(half(19).max_minutes, 60);
+  assert.equal((await c('POST', '/api/bookings', { start_at: t(19), type: 'private', duration_minutes: 90 })).status, 409, 'overlaps 20:00');
+  // a half-hour start right after it
+  r = await c('POST', '/api/bookings', { start_at: t(21.5), type: 'shared', duration_minutes: 60 });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.equal(get('SELECT end_at FROM reservations WHERE start_at=?', t(21.5)).end_at, t(22.5));
+  // a start that is not on the half-hour grid
+  assert.equal((await c('POST', '/api/bookings/quote', { start_at: t(20) + 15 * 60000, type: 'private', duration_minutes: 60 })).status, 200, 'quote does not check the grid');
+  assert.equal((await c('POST', '/api/bookings', { start_at: t(23) + 15 * 60000, type: 'private', duration_minutes: 60 })).status, 400);
 });

@@ -322,3 +322,27 @@ i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { backgro
 .sched-rows b.neg, .goal-sched .neg { color: #e59a8e; } .sched-rows b.pos, .goal-sched .pos { color: #9fd4ae; }
 .sched-today { font-size: 14px; line-height: 1.4; } .sched-today svg { vertical-align: -2px; } .sched-today b { color: var(--gold-2); font-size: 16px; font-weight: 600; }
 .goal-sched { margin-top: 6px; color: #a8a8a8; }
+
+.wc.wc-split { display: grid; grid-auto-flow: row; gap: 2px; padding: 0; background: transparent; }
+.wc-mini { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; min-height: 0; overflow: hidden; white-space: nowrap; color: inherit; text-decoration: none; }
+.wc-mini small { opacity: .75; font-size: 9.5px; }
+
+.inc-goals { margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,.07); }
+.inc-goal-table td, .inc-goal-table th { vertical-align: top; }
+.inc-goal-table td b { display: block; font-weight: 500; font-variant-numeric: tabular-nums; }
+.inc-goal-table td small { display: block; font-size: 10.5px; color: #8f8f8f; }
+.inc-goal-table td em { display: block; font-style: normal; font-size: 10.5px; opacity: .85; }
+.inc-goal-table .g-neg b, .inc-goal-table .g-neg em { color: #e59a8e; }
+.inc-goal-table .g-pos, .inc-goal-table .g-pos b, .inc-goal-table .g-pos em { color: #9fd4ae; }
+.inc-goal-table .g-rest .gm > span { display: block; white-space: nowrap; font-weight: 500; margin-bottom: 4px; } .inc-goal-table .g-rest i { font-style: normal; font-weight: 400; color: #a8a8a8; font-size: 11px; } .inc-goal-table .g-rest small { display: inline; }
+@media (max-width: 700px) { .inc-goal-table { font-size: 12px; } .inc-goal-table .g-rest .gm > span { white-space: nowrap; } }
+
+@media (max-width: 700px) {
+  .inc-goal-table thead { display: none; }
+  .inc-goal-table, .inc-goal-table tbody, .inc-goal-table tr { display: block; width: 100%; }
+  .inc-goal-table tr { border: 1px solid rgba(255,255,255,.07); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+  .inc-goal-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 5px 0 !important; border: 0 !important; text-align: right; }
+  .inc-goal-table td:first-child { font-weight: 500; color: var(--gold-2); justify-content: flex-start; font-size: 14px; }
+  .inc-goal-table td:not(:first-child)::before { content: attr(data-l); color: #8f8f8f; font-size: 11px; text-align: left; }
+  .inc-goal-table td > span, .inc-goal-table td > b { text-align: right; }
+}

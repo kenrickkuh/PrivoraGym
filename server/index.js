@@ -76,7 +76,7 @@ app.get('/api/public/config', (req, res) => {
   const p = S.getSetting('pricing'); const b = S.getSetting('booking');
   res.json({
     hourly_price_cents: p.hourly_price_cents, vat_rate_bp: p.vat_rate_bp, slot_price_cents: S.slotPriceCents(),
-    duration_minutes: b.duration_minutes, max_participants: b.max_participants, horizon_days: b.horizon_days,
+    duration_minutes: b.duration_minutes, step_minutes: b.step_minutes || 30, max_duration_minutes: b.max_duration_minutes || b.duration_minutes, max_participants: b.max_participants, horizon_days: b.horizon_days,
     opening_hours: S.getSetting('opening_hours'), cancellation: S.getSetting('cancellation'),
     loyalty: (({ enabled, bookings_required, window_days, discount_percent }) => ({ enabled, bookings_required, window_days, discount_percent }))(S.getSetting('loyalty')),
     business: S.getSetting('business'),

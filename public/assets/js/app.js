@@ -320,7 +320,7 @@ const bookPage = requireLogin(async (_, q) => {
   await selectDate(bookState.date, true);
   if (q.slot) {
     const s = bookState.slots?.find((x) => String(x.start_at) === q.slot);
-    if (s) onSlot(s);
+    if (s) onSlot(s, Number(q.dur) || null);
     history.replaceState(null, '', `#/book?date=${bookState.date}`);
   }
 });
@@ -334,24 +334,25 @@ async function selectDate(date, scroll) {
   const host = $('#slots');
   host.innerHTML = '<div class="stack" style="margin-top:24px"><div class="skeleton" style="height:62px"></div><div class="skeleton" style="height:62px"></div><div class="skeleton" style="height:62px"></div></div>';
   const a = await api('GET', `/api/availability?date=${date}`);
-  bookState.slots = a.slots;
+  const hs = a.halves || a.slots; bookState.slots = hs;
   if (a.closed) { host.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div>The club is closed on this day.</div>`; return; }
-  const visible = a.slots.filter((s) => s.status !== 'past' || s.status === 'mine');
+  // one row per free half hour (where at least 1 hour fits) and one per booking, at its start
+  const visible = hs.filter((s, i) => (s.status === 'available') || (s.res_start_at != null && s.status !== 'past' && (i === 0 || hs[i - 1].res_start_at !== s.res_start_at) && ['joinable', 'mine', 'full', 'booked'].includes(s.status)));
   if (!visible.length) { host.innerHTML = `<div class="empty"><div class="ico">${icon('clock', 22)}</div>No more sessions today. <button class="btn btn-text" id="nextDay">See tomorrow</button></div>`; $('#nextDay').onclick = () => selectDate(addDays(date, 1), true); return; }
-  const groups = [['Morning', (h) => h < 12], ['Afternoon', (h) => h >= 12 && h < 17], ['Evening', (h) => h >= 17]];
-  host.innerHTML = groups.map(([label, fn]) => {
+  const groups = [['Night', (h) => h < 6], ['Morning', (h) => h >= 6 && h < 12], ['Afternoon', (h) => h >= 12 && h < 17], ['Evening', (h) => h >= 17]];
+  host.innerHTML = `<p class="muted tiny" style="margin:14px 0 0">Minimum 1 hour, then per extra half hour.</p>` + groups.map(([label, fn]) => {
     const list = visible.filter((s) => fn(Number(s.time.slice(0, 2))));
     if (!list.length) return '';
     return `<div class="slot-group-label">${label}</div><div class="slots">${list.map(slotRow).join('')}</div>`;
   }).join('');
-  host.querySelectorAll('[data-start]').forEach((el) => el.onclick = () => onSlot(a.slots.find((s) => String(s.start_at) === el.dataset.start)));
+  host.querySelectorAll('[data-start]').forEach((el) => el.onclick = () => onSlot(hs.find((s) => String(s.start_at) === el.dataset.start)));
 }
 function slotRow(s) {
-  const end = fmt.time(s.end_at);
+  const end = fmt.time(s.res_end_at || s.end_at);
   const off = ['booked', 'full', 'unavailable', 'past'].includes(s.status);
-  let meta = ''; let price = '';
+  let meta = ''; let price = ''; let until = `until ${end}`;
   switch (s.status) {
-    case 'available': meta = 'Private or open'; price = eur(s.price_cents); break;
+    case 'available': meta = `<span>Private or open</span> · <span>${durLabel(60)}</span> – <span>${durLabel(s.max_minutes || 60)}</span>`; price = `from ${eur(s.price_cents)}`; until = `up to ${fmt.time(s.start_at + (s.max_minutes || 60) * 60000)}`; break;
     case 'joinable': meta = `Open session · ${s.participants}/${s.capacity}${capacityDots(s.participants, s.capacity)}`; price = `Join ${eur(s.join_price_cents)}`; break;
     case 'mine': meta = '<span class="gold">Your booking</span>'; price = icon('chevron', 18); break;
     case 'full': meta = 'Open session · full'; price = '—'; break;
@@ -359,17 +360,19 @@ function slotRow(s) {
     default: meta = 'Not bookable'; price = '—';
   }
   return `<button class="slot ${s.status} ${off ? 'off' : ''}" ${off ? 'disabled' : ''} data-start="${s.start_at}">
-    <div><div class="time">${s.time}</div><div class="end">until ${end}</div></div><div class="meta">${meta}</div><div class="price">${price}</div></button>`;
+    <div><div class="time">${s.time}</div><div class="end">${until}</div></div><div class="meta">${meta}</div><div class="price">${price}</div></button>`;
 }
-function onSlot(s) {
+function onSlot(s, dur) {
   if (!s) return;
-  if (s.status === 'available') openCreateSheet(s);
+  if (s.status === 'available') openCreateSheet(s, dur);
   else if (s.status === 'joinable') openJoinSheet(s.reservation_id);
   else if (s.status === 'mine') go(`/booking/${s.reservation_id}`);
 }
 // ---- week calendar: every hour of the week, private or open, with the open sessions beside it
 const mondayOf = (d) => { const wd = (new Date(dateNoon(d)).getUTCDay() + 6) % 7; return addDays(d, -wd); };
-const WEEK_STATE = { available: 'free', joinable: 'open', mine: 'mine', full: 'full', booked: 'taken', unavailable: 'taken', past: 'past' };
+const WEEK_STATE = { available: 'free', short: 'short', joinable: 'open', mine: 'mine', full: 'full', booked: 'taken', unavailable: 'taken', past: 'past' };
+const hm2 = (ts) => fmt.time(ts);
+const durLabel = (m) => `${String(m / 60).replace('.', ',')} h`;
 async function renderWeek(date) {
   view.classList.add('wide');
   const ws = mondayOf(date); bookState.week = ws;
@@ -377,35 +380,50 @@ async function renderWeek(date) {
   body.innerHTML = '<div class="skeleton" style="height:420px"></div>';
   const [w, open] = await Promise.all([api('GET', `/api/availability/week?date=${ws}`), api('GET', '/api/open-sessions')]);
   const today = todayStr(); const lastDay = addDays(today, (state.cfg?.horizon_days || 30) - 1);
-  const times = [...new Set(w.days.flatMap((d) => (d.slots || []).map((s) => s.time)))].sort();
-  const end = (t) => { const m = (Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) + (state.cfg?.duration_minutes || 60)) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
-  const cell = (d, t) => {
-    const s = (d.slots || []).find((x) => x.time === t);
-    if (d.closed || !s) return '<div class="wk-c wk-closed"></div>';
-    const k = WEEK_STATE[s.status] || 'taken';
-    const label = k === 'free' ? `<span class="wk-p">${eur(s.price_cents, { round: true })}</span>`
-      : k === 'open' ? `<span>Open ${s.participants}/${s.capacity}</span><span class="wk-p">${eur(s.join_price_cents, { round: true })}</span>`
-      : k === 'mine' ? '<span>You</span>' : k === 'full' ? '<span>Full</span>' : '';
-    const can = ['free', 'open', 'mine'].includes(k);
-    return `<button class="wk-c wk-${k}" ${can ? `data-start="${s.start_at}" data-date="${d.date}"` : 'disabled'} title="${esc(fmt.day(dateNoon(d.date)))} · ${t} – ${end(t)}">${label}</button>`;
-  };
+  // one row per half hour; a booking is one block over all its half hours
+  const times = [...new Set(w.days.flatMap((d) => (d.halves || []).map((s) => s.time)))].sort();
+  const rowOf = Object.fromEntries(times.map((t, i) => [t, i + 2]));
+  const cells = [];
+  w.days.forEach((d, di) => {
+    const col = di + 2; const hs = d.halves || [];
+    for (let i = 0; i < hs.length; i++) {
+      const s = hs[i]; const k = WEEK_STATE[s.status] || 'taken';
+      const row = rowOf[s.time];
+      if (s.res_start_at != null && ['open', 'mine', 'full', 'taken'].includes(k)) {
+        if (i > 0 && hs[i - 1].res_start_at === s.res_start_at) continue; // part of the block above
+        let n = 1; while (hs[i + n] && hs[i + n].res_start_at === s.res_start_at) n++;
+        const span = `${hm2(s.res_start_at)}–${hm2(s.res_end_at)}`;
+        const label = k === 'open' ? `<span>Open ${s.participants}/${s.capacity}</span><span class="wk-p">${span} · ${eur(s.join_price_cents, { round: true })}</span>`
+          : k === 'mine' ? `<span>You</span><span class="wk-p">${span}</span>` : k === 'full' ? `<span>Full</span><span class="wk-p">${span}</span>` : '';
+        const can = k === 'open' || k === 'mine';
+        cells.push(`<button class="wk-c wk-${k} wk-block" style="grid-column:${col};grid-row:${row} / span ${n}" ${can ? `data-start="${s.start_at}" data-date="${d.date}"` : 'disabled'} title="${esc(fmt.day(dateNoon(d.date)))} · ${span}">${label}</button>`);
+        continue;
+      }
+      const can = k === 'free';
+      cells.push(`<button class="wk-c wk-${k} ${s.time.endsWith(':00') ? 'wk-hr' : ''}" style="grid-column:${col};grid-row:${row}" ${can ? `data-start="${s.start_at}" data-date="${d.date}"` : 'disabled'} title="${esc(fmt.day(dateNoon(d.date)))} · ${s.time}${can ? ` · up to ${durLabel(s.max_minutes)}` : k === 'short' ? ' · too short for 1 h' : ''}">${can ? `<span class="wk-hv">${s.time}</span>` : ''}</button>`);
+    }
+    for (const t of times) if (!hs.some((s) => s.time === t)) cells.push(`<div class="wk-c wk-closed" style="grid-column:${col};grid-row:${rowOf[t]}"></div>`);
+  });
   const openByDay = {}; for (const o of open.sessions) (openByDay[o.date] ||= []).push(o);
   const weekOpen = open.sessions.filter((o) => o.date >= ws && o.date <= addDays(ws, 6));
   const lab = `${fmt.dom(dateNoon(ws))} – ${fmt.dom(dateNoon(addDays(ws, 6)))} ${fmt.month(dateNoon(addDays(ws, 6)))}`;
+  const hp = w.days[0]?.hour_price_cents ?? state.cfg?.hourly_price_cents ?? 4000;
   body.innerHTML = `<div class="wk-layout">
     <div class="wk-main">
       <div class="wk-nav"><button class="icon-btn" id="wPrev" ${ws <= mondayOf(today) ? 'disabled' : ''} aria-label="Previous week">${icon('back', 16)}</button><div class="wk-title">${esc(lab)}</div><button class="icon-btn" id="wNext" ${addDays(ws, 7) > lastDay ? 'disabled' : ''} aria-label="Next week">${icon('chevron', 16)}</button></div>
       <div class="wk-legend"><span><i class="wk-c wk-free"></i>Private · free</span><span><i class="wk-c wk-open"></i>Open session · join</span><span><i class="wk-c wk-mine"></i>Your booking</span><span><i class="wk-c wk-taken"></i>Taken</span></div>
+      <p class="muted tiny wk-rule"><span>Tap the half hour you want to start. Minimum 1 hour, then per extra half hour.</span> <b class="gold">${eur(hp, { round: true })}</b> <span>per hour</span> · <b class="gold">${eur(hp / 2, { round: true })}</b> <span>per extra half hour</span></p>
       <div class="wk-scroll" id="wkScroll"><div class="wk-grid">
-        <div class="wk-h wk-corner"></div>${w.days.map((d) => `<div class="wk-h ${d.date === today ? 'today' : ''}"><span>${esc(fmt.weekday(dateNoon(d.date)))}</span><b>${fmt.dom(dateNoon(d.date))}</b>${openByDay[d.date] ? `<em title="Open sessions">${openByDay[d.date].length} open</em>` : '<em></em>'}</div>`).join('')}
-        ${times.map((t) => `<div class="wk-t" data-t="${t}">${t}<small>${end(t)}</small></div>${w.days.map((d) => cell(d, t)).join('')}`).join('')}
+        <div class="wk-h wk-corner" style="grid-column:1;grid-row:1"></div>${w.days.map((d, di) => `<div class="wk-h ${d.date === today ? 'today' : ''}" style="grid-column:${di + 2};grid-row:1"><span>${esc(fmt.weekday(dateNoon(d.date)))}</span><b>${fmt.dom(dateNoon(d.date))}</b>${openByDay[d.date] ? `<em title="Open sessions">${openByDay[d.date].length} open</em>` : '<em></em>'}</div>`).join('')}
+        ${times.map((t) => `<div class="wk-t ${t.endsWith(':00') ? 'hr' : 'half'}" data-t="${t}" style="grid-column:1;grid-row:${rowOf[t]}">${t}</div>`).join('')}
+        ${cells.join('')}
       </div></div>
     </div>
     <aside class="wk-side">
       <div class="wk-side-head"><span class="eyebrow">Open sessions</span><a class="small gold" href="#/book?mode=open">All</a></div>
       <p class="muted tiny" style="margin:0 0 12px">Join an open session and split the cost: the more people, the lower your price.</p>
       ${weekOpen.length ? `<div class="stack" style="--gap:8px">${weekOpen.map((o) => `<button class="wk-open-card" data-join="${o.reservation_id}" ${o.mine ? 'disabled' : ''}>
-          <div><div class="small" style="text-transform:capitalize">${esc(fmt.dayShort(dateNoon(o.date)))}</div><div class="display" style="font-size:22px">${o.time}</div></div>
+          <div><div class="small" style="text-transform:capitalize">${esc(fmt.dayShort(dateNoon(o.date)))}</div><div class="display" style="font-size:22px">${o.time}</div><div class="tiny muted">until ${o.end_time || ''}</div></div>
           <div class="grow"><div class="tiny muted">${o.participants}/${o.capacity} joined ${capacityDots(o.participants, o.capacity)}</div><div class="tiny muted">${o.spaces_left} space${o.spaces_left > 1 ? 's' : ''} left</div></div>
           ${o.mine ? `<span class="wk-join"><span>Joined</span><br><b>${icon('check', 14)}</b></span>` : `<span class="wk-join">Join<br><b>${eur(o.join_price_cents)}</b></span>`}</button>`).join('')}</div>`
         : `<div class="empty" style="padding:18px 0">${icon('users', 20)}<div class="small" style="margin-top:8px">No open sessions this week yet.</div><div class="tiny muted">Pick a free hour and choose “open” to start one.</div></div>`}
@@ -413,8 +431,8 @@ async function renderWeek(date) {
   $('#wPrev').onclick = () => go(`/book?mode=week&week=${addDays(ws, -7)}`);
   $('#wNext').onclick = () => go(`/book?mode=week&week=${addDays(ws, 7)}`);
   body.querySelectorAll('.wk-c[data-start]').forEach((el) => el.onclick = () => {
-    const d = w.days.find((x) => x.date === el.dataset.date); bookState.date = d.date; bookState.slots = d.slots;
-    onSlot(d.slots.find((s) => String(s.start_at) === el.dataset.start));
+    const d = w.days.find((x) => x.date === el.dataset.date); bookState.date = d.date; bookState.slots = d.halves;
+    onSlot(d.halves.find((s) => String(s.start_at) === el.dataset.start));
   });
   bindJoinButtons(body);
   // scroll to the current hour (this week) or the morning
@@ -482,16 +500,27 @@ function afterTopup(balance) {
   go(next || '/wallet');
 }
 
-async function openCreateSheet(slot) {
-  const st = { type: 'private', code: '', quote: null };
+async function openCreateSheet(slot, dur) {
+  // how long can it last from here? (the week and day views send it; elsewhere ask the server)
+  if (slot.max_minutes == null) {
+    try { const a = await api('GET', `/api/availability?date=${fmtDate(slot.start_at)}`); const h = (a.halves || []).find((x) => x.start_at === slot.start_at); if (h) slot = { ...h }; } catch { /* keep 1 h */ }
+  }
+  const minM = state.cfg?.duration_minutes || 60; const stepM = state.cfg?.step_minutes || 30;
+  const maxM = Math.max(minM, slot.max_minutes || minM);
+  const durs = []; for (let m = minM; m <= maxM; m += stepM) durs.push(m);
+  const hourPrice = state.cfg?.hourly_price_cents || slot.price_cents;
+  const priceOf = (m) => Math.round(hourPrice * m / 60);
+  const st = { type: 'private', code: '', quote: null, minutes: durs.includes(dur) ? dur : minM };
   const max = state.cfg?.max_participants || 4;
   sheet(`<div class="stack" style="--gap:18px" id="cs">
-    <div><div class="eyebrow">${esc(relDay(fmtDate(slot.start_at)))}</div><h3 class="h3" style="margin-top:8px">${fmt.day(slot.start_at)}</h3><div class="muted">${slot.time} – ${fmt.time(slot.end_at)} · ${state.cfg?.duration_minutes || 60} minutes</div></div>
+    <div><div class="eyebrow">${esc(relDay(fmtDate(slot.start_at)))}</div><h3 class="h3" style="margin-top:8px">${fmt.day(slot.start_at)}</h3><div class="muted" id="when">${slot.time} – ${fmt.time(slot.start_at + st.minutes * 60000)}</div></div>
+    <div><div class="eyebrow" style="margin-bottom:8px">How long?</div><div class="dur-pick">${durs.map((m) => `<button type="button" class="chip ${m === st.minutes ? 'active' : ''}" data-dur="${m}"><b>${durLabel(m)}</b><span>${eur(priceOf(m), { round: true })}</span></button>`).join('')}</div>
+      ${durs.length === 1 && maxM === minM ? '<div class="muted tiny" style="margin-top:6px">Another booking starts right after this hour.</div>' : ''}</div>
     <div class="stack" style="--gap:10px">
       <button class="type-opt active" data-type="private"><div class="row" style="gap:14px"><span class="ico">${icon('solo', 20)}</span><div class="grow"><div class="h4">Private training</div><div class="muted small">The entire gym, exclusively yours.</div></div><div class="radio"></div></div></button>
       <button class="type-opt" data-type="shared"><div class="row" style="gap:14px"><span class="ico">${icon('users', 20)}</span><div class="grow"><div class="h4">Open training</div><div class="muted small">Others can join; the price is split equally.</div></div><div class="radio"></div></div>
-        <div id="splitInfo" class="hidden"><div class="split-table">${Array.from({ length: max }, (_, i) => `<div class="${i === 0 ? 'hl' : ''}">${i + 1} ${i ? 'people' : 'person'}<b>${eur(Math.floor(slot.price_cents / (i + 1)))}</b></div>`).join('')}</div>
-        <p class="muted tiny" style="margin:10px 0 0">You pay ${eur(slot.price_cents)} now. Each time someone joins, your share drops and the difference goes straight back to your wallet.</p></div></button>
+        <div id="splitInfo" class="hidden"><div class="split-table" id="splitTable"></div>
+        <p class="muted tiny" style="margin:10px 0 0">You pay the full price now. Each time someone joins, your share drops and the difference goes straight back to your wallet.</p></div></button>
     </div>
     <div id="codeBox"><div class="input-group"><input class="input" id="code" placeholder="Discount code" autocomplete="off" style="text-transform:uppercase"><button class="btn btn-ghost" id="applyCode">Apply</button></div><div class="form-error" id="codeErr" style="margin-top:6px"></div></div>
     <div class="card card-flat" id="price" style="padding:16px 18px"><div class="skeleton" style="height:120px"></div></div>
@@ -503,7 +532,7 @@ async function openCreateSheet(slot) {
       const refresh = async () => {
         $('#codeErr', el).textContent = '';
         try {
-          const qr = await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.code });
+          const qr = await api('POST', '/api/bookings/quote', { start_at: slot.start_at, type: st.type, code: st.code, duration_minutes: st.minutes });
           st.quote = qr.quote; st.balance = qr.wallet_balance_cents;
         } catch (err) {
           if (err.code && err.code.startsWith('discount')) { $('#codeErr', el).textContent = err.message; st.code = ''; return refresh(); }
@@ -514,8 +543,16 @@ async function openCreateSheet(slot) {
         const btn = $('#confirm', el);
         btn.disabled = false;
         btn.textContent = q.total_cents === 0 ? 'Confirm booking' : `Confirm & pay ${eur(q.total_cents)}`;
-        walletPanel(el, q, st.balance, 'Pay', `/book?date=${fmtDate(slot.start_at)}&slot=${slot.start_at}`);
+        walletPanel(el, q, st.balance, 'Pay', `/book?date=${fmtDate(slot.start_at)}&slot=${slot.start_at}&dur=${st.minutes}`);
       };
+      const drawSplit = () => { $('#splitTable', el).innerHTML = Array.from({ length: max }, (_, i) => `<div class="${i === 0 ? 'hl' : ''}">${i + 1} ${i ? 'people' : 'person'}<b>${eur(Math.floor(priceOf(st.minutes) / (i + 1)))}</b></div>`).join(''); };
+      drawSplit();
+      el.querySelectorAll('[data-dur]').forEach((b) => b.onclick = () => {
+        st.minutes = Number(b.dataset.dur);
+        el.querySelectorAll('[data-dur]').forEach((x) => x.classList.toggle('active', x === b));
+        $('#when', el).textContent = `${slot.time} – ${fmt.time(slot.start_at + st.minutes * 60000)}`;
+        drawSplit(); refresh();
+      });
       el.querySelectorAll('[data-type]').forEach((b) => b.onclick = () => {
         st.type = b.dataset.type;
         el.querySelectorAll('[data-type]').forEach((x) => x.classList.toggle('active', x === b));
@@ -527,7 +564,7 @@ async function openCreateSheet(slot) {
       $('#confirm', el).onclick = (e) => busy(e.target, async () => {
         if (e.target.dataset.topup) { try { await startTopup(Number(e.target.dataset.topup), e.target.dataset.resume); close(); } catch (err) { toastErr(err); } return; }
         try {
-          const r = await api('POST', '/api/bookings', { start_at: slot.start_at, type: st.type, code: st.code });
+          const r = await api('POST', '/api/bookings', { start_at: slot.start_at, type: st.type, code: st.code, duration_minutes: st.minutes });
           close(); afterBooking(r);
         } catch (err) {
           toastErr(err);

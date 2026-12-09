@@ -10,8 +10,10 @@ const DEFAULTS = {
     currency: 'eur',
   },
   booking: {
-    duration_minutes: 60,
+    duration_minutes: 60,         // minimum booking length (and the admin calendar's grid)
     slot_interval_minutes: 60,
+    step_minutes: 30,             // customers book 1 h minimum, then per extra half hour (start times every half hour)
+    max_duration_minutes: 240,    // longest booking a customer can make at once
     max_participants: 4,
     horizon_days: 60,
     min_notice_minutes: 0,
@@ -119,6 +121,10 @@ function validate(key, v) {
       o.duration_minutes = int(o.duration_minutes, 15, 480, 'Duration');
       o.slot_interval_minutes = int(o.slot_interval_minutes, 15, 480, 'Slot interval');
       if (o.slot_interval_minutes < o.duration_minutes) fail(400, 'Slot interval must be at least the booking duration (prevents overlaps)');
+      o.step_minutes = int(o.step_minutes ?? 30, 15, 60, 'Booking step');
+      if (o.duration_minutes % o.step_minutes) fail(400, 'The minimum duration must be a multiple of the booking step');
+      o.max_duration_minutes = int(o.max_duration_minutes ?? 240, o.duration_minutes, 1440, 'Longest booking');
+      if (o.max_duration_minutes % o.step_minutes) fail(400, 'The longest booking must be a multiple of the booking step');
       o.max_participants = int(o.max_participants, 1, 50, 'Maximum participants');
       o.horizon_days = int(o.horizon_days, 1, 365, 'Booking horizon');
       o.min_notice_minutes = int(o.min_notice_minutes, 0, 10080, 'Minimum notice');
@@ -260,10 +266,11 @@ function ensureDefaults() {
   cache.clear();
 }
 
-function slotPriceCents() {
+/** Price of a booking of `minutes` (default: the minimum duration): the hourly price pro rata, so 1.5 h = 1.5 × the hour. */
+function slotPriceCents(minutes) {
   const p = getSetting('pricing');
   const b = getSetting('booking');
-  return Math.round((p.hourly_price_cents * b.duration_minutes) / 60);
+  return Math.round((p.hourly_price_cents * (minutes || b.duration_minutes)) / 60);
 }
 
 module.exports = { DEFAULTS, getSetting, setSetting, allSettings, ensureDefaults, slotPriceCents, _all: all };
