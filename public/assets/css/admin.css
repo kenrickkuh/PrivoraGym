@@ -297,3 +297,8 @@ i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { backgro
 .occ2-legend .occ2-c { width: 12px; height: 12px; border-radius: 3px; }
 @media (max-width: 760px) { .occ2 { padding: 16px; } .occ2-top { grid-template-columns: 1fr auto; gap: 14px; } .occ2-status { grid-column: 1 / -1; grid-row: 2; } .occ2-big { font-size: 38px; } .occ2-m.down em { display: none; } .occ2-m:not(.goal) em { display: none; } .occ2-days { grid-template-columns: repeat(7, 1fr); } }
 .goal-tile > .row.between { flex-wrap: wrap; gap: 6px; } .goal-tile .goal-name { white-space: nowrap; }
+
+.goal-hpd { font-size: 13px; color: var(--gold); margin: -2px 0 10px; }
+.goal-left { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.07); }
+.goal-left-d { margin-top: 4px; } .goal-left-d b { font-size: 16px; font-weight: 500; color: var(--text, #f3efe6); }
+.goals-aim { margin-top: 8px; font-size: 13px; } .goals-aim b { color: var(--gold); font-weight: 500; }

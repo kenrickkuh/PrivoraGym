@@ -69,6 +69,12 @@ function drawGoalPeriod(G, kind, i) {
   const title = kind === 'week' ? range(w) : `<span style="text-transform:capitalize">${monthName(w)}</span>`;
   const label = w.current ? (kind === 'week' ? 'Deze week' : 'Deze maand') : (kind === 'week' ? 'Week' : 'Maand');
   const thisPer = kind === 'week' ? 'deze week' : 'deze maand';
+  // hours: a step in hours per open day, and what is still missing spread over the days left
+  const hp = G.price_ex_vat_cents || 1; const openDays = kind === 'week' ? G.settings.open_days_per_week : G.settings.open_days_per_month;
+  const h1 = (n) => nlNum(Math.round(n * 10) / 10);
+  const perDay = (x) => x[unit] / hp / openDays;
+  const left = w.days_left || 0;
+  const extra = (x) => { const miss = Math.max(0, x[unit] - v) / hp; return { hours: miss, day: left ? miss / left : 0 }; };
   const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}</span></div>`;
   el.innerHTML = `<div class="period-toggle" role="tablist"><button data-k="week" class="${kind === 'week' ? 'on' : ''}">Week</button><button data-k="month" class="${kind === 'month' ? 'on' : ''}">Maand</button></div>
     <div class="goals-top">
@@ -78,7 +84,8 @@ function drawGoalPeriod(G, kind, i) {
         <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
       <div class="goals-big"><span class="display">${e0(v)}</span>${ratingB(w.rating, w.current)}</div>
       <div class="muted small">omzet excl. btw · ${e0(w.gross_cents)} incl. btw · ${nlNum(w.hours)} u verhuurd</div>
-      ${w.current ? `<div class="goals-next">${next ? `Volgende stap: <b>${next.label}</b> — nog ${e0(next[unit] - v)} ${thisPer}` : `<b>Ultiem doel gehaald ${thisPer}.</b>`}</div>` : ''}
+      ${w.current ? `<div class="goals-next">${next ? (() => { const e = extra(next); return `Volgende stap: <b>${next.label}</b> — nog ${e0(next[unit] - v)} ${thisPer}
+        <div class="goals-aim">Streef naar <b>${h1(e.day)} u per dag</b> extra <span class="muted">· ${h1(e.hours)} u in de ${left} ${left === 1 ? 'dag' : 'dagen'} die nog over ${left === 1 ? 'is' : 'zijn'} (incl. vandaag)</span></div>`; })() : `<b>Ultiem doel gehaald ${thisPer}.</b>`}</div>` : ''}
     </div>
     <div class="goals-scale">
       <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map(lbl).join('')}</div>
@@ -92,9 +99,10 @@ function drawGoalPeriod(G, kind, i) {
       return `<div class="goal-tile ${ok ? 'ok' : w.current ? '' : 'miss'}">
         <div class="row between"><span class="goal-name">${k + 1}. ${x.label}</span>${ok ? `<span class="badge badge-ok">${icon('check', 12)} Gehaald</span>` : w.current ? `<span class="muted tiny">${Math.round(p * 100)}%</span>` : '<span class="badge badge-err">Niet gehaald</span>'}</div>
         <div class="goal-need"><b>${e0(x[unit])}</b> <span class="muted">${per}</span></div>
+        <div class="goal-hpd">${h1(perDay(x))} u per dag <span class="muted">gemiddeld</span></div>
         <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
         <div class="muted tiny">${other} · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
-        ${!ok && w.current ? `<div class="tiny" style="margin-top:4px">Nog ${e0(x[unit] - v)} ${thisPer}</div>` : ''}</div>`;
+        ${!ok && w.current ? (() => { const e = extra(x); return `<div class="goal-left"><div class="tiny">Nog ${e0(x[unit] - v)} ${thisPer} = ${h1(e.hours)} u</div><div class="goal-left-d"><b>+${h1(e.day)} u per dag</b> <span class="muted tiny">de komende ${left} ${left === 1 ? 'dag' : 'dagen'}</span></div></div>`; })() : ''}</div>`;
     }).join('')}</div>`;
   $('#wPrev').onclick = () => drawGoalPeriod(G, kind, i - 1);
   $('#wNext').onclick = () => drawGoalPeriod(G, kind, i + 1);

@@ -223,7 +223,8 @@ function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
     const start = addDays(ws, (i - weeksBack + 1) * 7);
     const a = localToUtc(start, 0); const b = localToUtc(addDays(start, 7), 0);
     const rev = earnings(a, b);
-    return { start, end: addDays(start, 6), current: i === weeksBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
+    const today = localDate(now);
+    return { start, end: addDays(start, 6), days_left: i === weeksBack - 1 ? 7 - Math.round((Date.parse(today) - Date.parse(start)) / 86400000) : 0, current: i === weeksBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.week_cents), rating: rate(rev.net_cents, steps, bad, 'week_cents') };
   });
   const p = parts(now);
@@ -234,7 +235,8 @@ function goalsData(now = Date.now(), weeksBack = 26, monthsBack = 12) {
     const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
     const a = localToUtc(start, 0); const b = localToUtc(next, 0);
     const rev = earnings(a, b);
-    return { start, current: i === monthsBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return { start, days_left: i === monthsBack - 1 ? dim - p.d + 1 : 0, current: i === monthsBack - 1, net_cents: rev.net_cents, gross_cents: rev.net_cents + rev.vat_cents, hours: rev.private.hours + rev.company.hours,
       reached: steps.map((x) => rev.net_cents >= x.month_cents), rating: rate(rev.net_cents, steps, bad, 'month_cents') };
   });
   // only show periods since the business started (first booking or payment)
