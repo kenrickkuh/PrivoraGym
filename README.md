@@ -119,8 +119,8 @@ The overview opens with **Inkomsten & btw**: everything that came in, per week, 
 
 The overview opens with **Omzet & doelen**, measured on revenue **excluding VAT** (income tax on the yearly profit is not taken into account), dated on the day the money comes in. Four steps, per week and per month. The costs come first:
 
-1. Break-even — operating costs PRIVORA (€2.500/month) + the loan repayment (€70.000 over 10 years at 5%: €742/month) = €3.242
-2. + Own pay — the owner's salary, a cost for the company (€2.115/month), cumulative €5.357
+1. Break-even — operating costs PRIVORA (€2.500/month) + the loan repayment (€75.000 over 10 years at 5%: €795/month) = €3.295
+2. + Own pay — the owner's salary, a cost for the company (€2.115/month), cumulative €5.410
 3. 6 rented hours per day (6 × hourly price excl. VAT × rental days)
 4. 10 rented hours per day (ultimate goal)
 
@@ -128,7 +128,7 @@ Every step also shows its average in hours per day (amount ÷ price excl. VAT ÷
 
 **Op schema** (running week or month): for a step (the next one by default; switch with the chips) the box shows the hours per day it asks, whether the days before today are ahead or behind (what they should have brought minus what they brought, revenue ÷ price excl. VAT, packages included), what is already booked today, and so how many hours are still to book *today* to be back on schedule (today's share + the backlog of earlier days − what today already has). Each step tile shows the same in one line. Example: break-even asks 3 h a day; yesterday brought 1 h instead of 3, today has 2 h → today still 3 h.
 
-Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.357), Break-even (≥ €3.242), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
+Cost steps per week = monthly × 12 ÷ 52; hour steps per week = hours × price excl. VAT × rental days per week. A Week / Maand switch shows one week or one month in detail; previous weeks and months can be browsed (achieved / not achieved per step), and every week and month gets a rating: Uitstekend (≥ 10 h/day), Goed (≥ 6 h/day), Loon verdiend (≥ €5.410), Break-even (≥ €3.295), Onder break-even (≥ €1.500), Slecht (< €1.500). All values are editable in Admin → Settings → Doelen & kosten.
 
 **Caching:** HTML, CSS and JS are served with `Cache-Control: no-cache` (ETag revalidation) and the service worker fetches code network-first, so a deploy never shows new pages with old styles.
 

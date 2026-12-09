@@ -65,9 +65,9 @@ const DEFAULTS = {
     // Owner's targets (financial plan), measured on revenue EXCLUDING VAT. Income tax is not part of it.
     // monthly costs, in the order they must be earned: operating costs first, then the loan, then the owner's pay
     costs_base_cents: 250000,     // operating costs PRIVORA
-    loan_cents: 74200,            // loan repayment (€70,000 over 10 years at 5%); break-even = operating costs + loan
+    loan_cents: 79500,            // loan repayment (€75,000 over 10 years at 5%: €795.49 a month); break-even = operating costs + loan
     own_salary_cents: 211500,     // owner's pay (cost for the company)
-    costs_salary_cents: 535700,   // computed: operating costs + loan + pay
+    costs_salary_cents: 541000,   // computed: operating costs + loan + pay
     bad_month_cents: 150000,      // below this a month counts as a bad month
     target_hours_per_day: 6,      // goal: 6 rented hours a day
     ultimate_hours_per_day: 10,   // ultimate goal: 10 rented hours a day
@@ -234,6 +234,16 @@ function ensureDefaults() {
       run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(g), Date.now(), 'goals');
     }
     run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_costs_loan', '1', Date.now());
+  }
+  // one-time: the loan is €75,000 over 10 years at 5% → €795 a month (keeps the other cost fields)
+  if (!get("SELECT 1 FROM settings WHERE key = '_migration_loan_75k'")) {
+    const row = get("SELECT value FROM settings WHERE key = 'goals'");
+    if (row) {
+      const g = JSON.parse(row.value);
+      g.loan_cents = 79500; g.costs_salary_cents = g.costs_base_cents + g.loan_cents + g.own_salary_cents;
+      run('UPDATE settings SET value=?, updated_at=? WHERE key=?', JSON.stringify(g), Date.now(), 'goals');
+    }
+    run('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?)', '_migration_loan_75k', '1', Date.now());
   }
   // one-time: the club is in Hasselt and the contact address is info@privora.com (only replaces the old defaults)
   if (!get("SELECT 1 FROM settings WHERE key = '_migration_hasselt'")) {

@@ -383,8 +383,8 @@ test('admin: overview, settings change applies to prices', async () => {
   assert.ok(r.body.total_bookings > 0);
   // goals on revenue excl. VAT: €2.500 / €4.400 per month, 6 h and 10 h/day × €33,06 × 30 days (open 24/7); weeks = month × 12/52 or × 7 days
   const gl = r.body.goals;
-  assert.deepEqual(gl.steps.map((m) => m.month_cents), [324200, 535700, 595080, 991800]);
-  assert.deepEqual(gl.steps.map((m) => m.week_cents), [74815, 123623, 138852, 231420]);
+  assert.deepEqual(gl.steps.map((m) => m.month_cents), [329500, 541000, 595080, 991800]);
+  assert.deepEqual(gl.steps.map((m) => m.week_cents), [76038, 124846, 138852, 231420]);
   const cw = gl.weeks[gl.weeks.length - 1];
   assert.ok(cw.current && cw.rating.key && cw.reached.length === 4);
   assert.ok(gl.months[gl.months.length - 1].current);
