@@ -56,7 +56,7 @@ function goalsPanel(G) {
     <p class="muted tiny" style="margin:16px 0 0">Zelfde cijfer als Opbrengst bovenaan: alles excl. btw (de btw is niet van jou; inkomstenbelasting op de winst zit er niet in). Privéboekingen tellen op de dag van de sessie, na kortingen en terugbetalingen. Een bedrijf telt elke maand voor zijn volle pakketprijs. Kosten per week = maandbedrag × 12 ÷ 52. Uren per dag in geld: uren × ${eur(G.price_ex_vat_cents)} excl. btw × ${G.settings.open_days_per_week} dagen per week (${G.settings.open_days_per_month} per maand).</p>
   </div>`;
 }
-let goalKind = 'week';
+let goalKind = 'week'; let goalSched = null;
 /** Detail of one week or one month: amount, rating, the four steps on a track, achieved / not achieved per step. */
 function drawGoalPeriod(G, kind, i) {
   const el = $('#goalWeek'); if (!el) return;
@@ -75,6 +75,29 @@ function drawGoalPeriod(G, kind, i) {
   const perDay = (x) => x[unit] / hp / openDays;
   const left = w.days_left || 0;
   const extra = (x) => { const miss = Math.max(0, x[unit] - v) / hp; return { hours: miss, day: left ? miss / left : 0 }; };
+  // On schedule? Per step: the hours per day it asks, what the days before today should have brought, what they did
+  // bring (revenue ÷ price excl. VAT, packages included), and so what is still to book today, backlog included.
+  const SC = w.schedule;
+  const sched = (x) => {
+    if (!SC) return null;
+    const T = perDay(x); const cap = x[unit] / hp;
+    const doneBefore = SC.before_cents / hp; const doneToday = SC.today_cents / hp;
+    const planBefore = Math.min(cap, T * SC.days_before); const planToday = Math.min(cap, T * (SC.days_before + 1));
+    return { x, T, doneToday, back: planBefore - doneBefore, todayNeed: Math.max(0, planToday - doneBefore - doneToday),
+      planToday, doneTotal: doneBefore + doneToday, periodLeft: Math.max(0, x[unit] - v) / hp };
+  };
+  const schedStep = () => S.find((x) => x.key === goalSched) || next || S[S.length - 1];
+  const schedBox = (r) => `<div class="goals-next sched">
+      <div class="row between" style="gap:8px;flex-wrap:wrap"><span>Op schema voor <b>${r.x.label}</b></span>
+        <span class="sched-pick">${S.map((x) => `<button type="button" data-sk="${x.key}" class="${x.key === r.x.key ? 'on' : ''}">${x.key === 'base' ? 'Break-even' : x.key === 'salary' ? 'Loon' : x.label.replace(' uur per dag', ' u')}</button>`).join('')}</span></div>
+      <div class="sched-rows">
+        <div><span>Doel per dag</span><b>${h1(r.T)} u</b></div>
+        <div><span>Vorige dagen ${thisPer}</span><b class="${r.back > 0.05 ? 'neg' : 'pos'}">${r.back > 0.05 ? `${h1(r.back)} u achter` : r.back < -0.05 ? `${h1(-r.back)} u voor` : 'op schema'}</b></div>
+        <div><span>Vandaag al geboekt</span><b>${h1(r.doneToday)} u</b></div>
+      </div>
+      <div class="sched-today">${r.todayNeed > 0.05 ? `Vandaag nog <b>${h1(r.todayNeed)} u</b> boeken om terug op schema te zitten` : `${icon('check', 14)} Vandaag op schema`}</div>
+      <div class="muted tiny">Schema t/m vandaag ${h1(r.planToday)} u · gehaald ${h1(r.doneTotal)} u · ${r.periodLeft > 0.05 ? `nog ${h1(r.periodLeft)} u bij te verkopen ${thisPer} (${e0(r.x[unit] - v)})` : `doel ${thisPer} al verkocht`}</div>
+    </div>`;
   const lbl = (x) => `<div class="gl ${v >= x[unit] ? 'hit' : ''} ${x.key === 'ultimate' ? 'gl-end' : ''}" style="left:${pos(x[unit])}"><b>${e0(x[unit])}</b><span>${x.label}${x.key === 'base' || x.key === 'salary' ? ` · ${h1(perDay(x))} u/dag` : ''}</span></div>`;
   el.innerHTML = `<div class="period-toggle" role="tablist"><button data-k="week" class="${kind === 'week' ? 'on' : ''}">Week</button><button data-k="month" class="${kind === 'month' ? 'on' : ''}">Maand</button></div>
     <div class="goals-top">
@@ -84,8 +107,7 @@ function drawGoalPeriod(G, kind, i) {
         <button class="icon-btn" id="wNext" ${w.current ? 'disabled' : ''} aria-label="Volgende" style="transform:scaleX(-1)">${icon('back', 16)}</button></div>
       <div class="goals-big"><span class="display">${e0(v)}</span>${ratingB(w.rating, w.current)}</div>
       <div class="muted small">omzet excl. btw · ${e0(w.gross_cents)} incl. btw · ${nlNum(w.hours)} u verhuurd</div>
-      ${w.current ? `<div class="goals-next">${next ? (() => { const e = extra(next); return `Volgende stap: <b>${next.label}</b> — nog ${e0(next[unit] - v)} ${thisPer}
-        <div class="goals-aim">Streef naar <b>${h1(e.day)} u per dag</b> extra <span class="muted">· ${h1(e.hours)} u in de ${left} ${left === 1 ? 'dag' : 'dagen'} die nog over ${left === 1 ? 'is' : 'zijn'} (incl. vandaag)</span></div>`; })() : `<b>Ultiem doel gehaald ${thisPer}.</b>`}</div>` : ''}
+      ${w.current && w.schedule ? schedBox(sched(schedStep())) : ''}
     </div>
     <div class="goals-scale">
       <div class="goals-labels">${S.filter((x, k) => k % 2 === 0).map(lbl).join('')}</div>
@@ -111,8 +133,9 @@ function drawGoalPeriod(G, kind, i) {
         <div class="goal-hpd">${h1(perDay(x))} u per dag <span class="muted">gemiddeld</span></div>
         <div class="goal-bar"><i style="width:${p * 100}%"></i></div>
         <div class="muted tiny">${other} · ${x.salary_cents ? `${e0(x.salary_cents)} ${x.sub}` : x.sub}</div>
-        ${!ok && w.current ? (() => { const e = extra(x); return `<div class="goal-left"><div class="tiny">Nog ${e0(x[unit] - v)} ${thisPer} = ${h1(e.hours)} u</div><div class="goal-left-d"><b>+${h1(e.day)} u per dag</b> <span class="muted tiny">de komende ${left} ${left === 1 ? 'dag' : 'dagen'}</span></div></div>`; })() : ''}</div>`;
+        ${!ok && w.current ? (() => { const e = extra(x); return `<div class="goal-left"><div class="tiny">Nog ${e0(x[unit] - v)} ${thisPer} = ${h1(e.hours)} u</div><div class="goal-left-d"><b>+${h1(e.day)} u per dag</b> <span class="muted tiny">de komende ${left} ${left === 1 ? 'dag' : 'dagen'}</span></div>${(() => { const r = sched(x); return r ? `<div class="tiny goal-sched">${r.back > 0.05 ? `<span class="neg">${h1(r.back)} u achter</span>` : r.back < -0.05 ? `<span class="pos">${h1(-r.back)} u voor</span>` : 'op schema'} · vandaag nog ${h1(r.todayNeed)} u</div>` : ''; })()}</div>`; })() : ''}</div>`;
     }).join('')}</div>`;
+  el.querySelectorAll('[data-sk]').forEach((btn) => btn.onclick = () => { goalSched = btn.dataset.sk; drawGoalPeriod(G, kind, i); });
   $('#wPrev').onclick = () => drawGoalPeriod(G, kind, i - 1);
   $('#wNext').onclick = () => drawGoalPeriod(G, kind, i + 1);
   el.querySelectorAll('.period-toggle button').forEach((b) => b.onclick = () => { const k = b.dataset.k; drawGoalPeriod(G, k, (k === 'week' ? G.weeks : G.months).length - 1); });

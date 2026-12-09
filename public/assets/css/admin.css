@@ -311,3 +311,14 @@ i.eg-priv, .lg.eg-priv { background: #C5A45A; } i.eg-comp, .lg.eg-comp { backgro
 @media (max-width: 700px) { .goals-track .gt-aim { display: none; } }
 .goals-track .gt-now-o, .goals-track .gt-now-o b { color: #f3efe6; }
 .goals-track .gt-aim { overflow: hidden; text-overflow: ellipsis; }
+
+.goals-next.sched { display: grid; gap: 10px; }
+.sched-pick { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.sched-pick button { font: inherit; font-size: 11px; padding: 3px 8px; border-radius: 10px; border: 1px solid #3a3326; background: transparent; color: #a99c80; cursor: pointer; }
+.sched-pick button.on { background: rgba(197,164,90,.18); color: var(--gold-2); border-color: rgba(197,164,90,.5); }
+.sched-rows { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sched-rows > div { display: grid; gap: 2px; font-size: 11px; color: #9a9a9a; }
+.sched-rows b { font-size: 15px; font-weight: 500; color: #f3efe6; }
+.sched-rows b.neg, .goal-sched .neg { color: #e59a8e; } .sched-rows b.pos, .goal-sched .pos { color: #9fd4ae; }
+.sched-today { font-size: 14px; line-height: 1.4; } .sched-today svg { vertical-align: -2px; } .sched-today b { color: var(--gold-2); font-size: 16px; font-weight: 600; }
+.goal-sched { margin-top: 6px; color: #a8a8a8; }
